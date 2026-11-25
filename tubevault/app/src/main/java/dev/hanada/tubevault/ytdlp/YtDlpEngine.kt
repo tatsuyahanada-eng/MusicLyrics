@@ -11,7 +11,6 @@ import dev.hanada.tubevault.core.SearchResult
 import dev.hanada.tubevault.core.Storage
 import dev.hanada.tubevault.core.VideoQuality
 import dev.hanada.tubevault.core.YouTubeUrls
-import dev.hanada.tubevault.data.PlayerClient
 import dev.hanada.tubevault.data.SettingsStore
 import dev.hanada.tubevault.potoken.PoTokenProvider
 import kotlinx.coroutines.Dispatchers
@@ -293,16 +292,14 @@ class YtDlpEngine(
             null
         }
 
+        val chosen = current.playerClient.argument ?: "default"
         if (token != null) {
-            // web alone sometimes has an empty format list for a given video
-            // (progressive formats are largely gone from it, and GVS-token
-            // binding is picky) — restricting to just it, as this used to do,
-            // could take a video from "many formats available" down to
-            // "Requested format is not available". Requesting it alongside
-            // the clients that already work without a token instead lets
-            // yt-dlp merge format lists from all of them, so the po_token can
-            // only add options, never remove the ones already working.
-            args += "player_client=web,${PlayerClient.NO_POT.argument}"
+            // The token is for the web client, so web is asked for on top of
+            // the chosen clients rather than instead of them: yt-dlp merges
+            // the format lists, so the token can only add formats, never take
+            // away ones the other clients already found.
+            val clients = if ("web" in chosen.split(",")) chosen else "$chosen,web"
+            args += "player_client=$clients"
             // The token is minted for the web client and bound to this visitor
             // id, so both have to travel with it or YouTube rejects it.
             args += "po_token=web.gvs+${token.token}"
@@ -398,7 +395,10 @@ class YtDlpEngine(
         val lines = stderr.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
         val errorLine = lines.lastOrNull()?.removePrefix("ERROR: ") ?: "ダウンロードに失敗しました"
         val warnings = lines
-            .filter { it.startsWith("WARNING:") && "format" in it.lowercase() }
+            .filter { line ->
+                line.startsWith("WARNING:") &&
+                    DETAIL_MARKERS.any { it in line.lowercase() }
+            }
             .distinct()
 
         val message = if (warnings.isEmpty()) {
@@ -424,8 +424,8 @@ class YtDlpEngine(
             "missing_pot" in lowered || "missing a url" in lowered ->
                 "$message\n\n生成した PO Token が、この形式には無効と判断され、除外されています。" +
                     "PO Token 自体の生成には成功していても、渡し方や有効期限の問題で個別の形式が" +
-                    "弾かれることがあります。設定タブで PO Token を一旦オフにして" +
-                    "（「トークン不要を優先」のクライアントのみで）試すと切り分けになります。"
+                    "弾かれることがあります。設定タブで PO Token を一旦オフにして試すか、" +
+                    "クライアントを「visionos」にして試すと切り分けになります。"
 
             "cookies" in lowered ->
                 "$message\n\n「ホーム」タブで YouTube を開くとセッションが使われるようになります。"
@@ -449,5 +449,8 @@ class YtDlpEngine(
 
         /** Substrings yt-dlp's own messages use for a failed nsig solve. */
         val NSIG_MARKERS = listOf("n challenge", "nsig")
+
+        /** Warnings worth showing alongside the final error: format and JS-runtime trouble. */
+        val DETAIL_MARKERS = listOf("format", "challenge", "runtime", "quickjs", "jsc")
     }
 }

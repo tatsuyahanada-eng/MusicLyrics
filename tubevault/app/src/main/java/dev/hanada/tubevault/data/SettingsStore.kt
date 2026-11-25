@@ -19,7 +19,11 @@ import kotlinx.coroutines.flow.asStateFlow
  * again; a comma-separated value makes yt-dlp try them in order.
  */
 enum class PlayerClient(val label: String, val argument: String?) {
-    NO_POT("トークン不要を優先", "web_embedded,tv_simply,mweb"),
+    // The name is kept so a saved choice still loads. It used to pin
+    // web_embedded/tv_simply/mweb, which YouTube now serves without usable
+    // URLs; it now follows yt-dlp's own current defaults, with visionos
+    // (needs neither a PO Token nor JavaScript) always added as a fallback.
+    NO_POT("おすすめ（自動＋予備）", "default,visionos"),
     AUTO("yt-dlp の既定", null),
     WEB_EMBEDDED("web_embedded", "web_embedded"),
     TV_SIMPLY("tv_simply", "tv_simply"),
@@ -28,6 +32,8 @@ enum class PlayerClient(val label: String, val argument: String?) {
     IOS("ios", "ios"),
     ANDROID_VR("android_vr", "android_vr"),
     WEB_SAFARI("web_safari", "web_safari"),
+    TV_SAMSUNG("tv_samsung", "tv_samsung"),
+    VISIONOS("visionos", "visionos"),
 }
 
 data class Settings(
