@@ -13,7 +13,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="VertiCale">
-  <link rel="stylesheet" href="schedule.css?v=56">
+  <link rel="stylesheet" href="schedule.css?v=57">
 </head>
 <body class="sc-body">
 
@@ -217,21 +217,27 @@
   </section>
 
   <!-- 確定予定一覧 -->
-  <section class="sc-section" id="printJobListSection">
+  <section class="sc-section sc-joblist-collapsed" id="printJobListSection">
     <div class="sc-section-inner">
       <div class="sc-section-head">
-        <h3 class="sc-section-title" id="sec-list">🗂 今月の予定一覧</h3>
-        <span id="jobCount" class="sc-section-count"></span>
+        <!-- 見出しを押すと開閉する（カレンダーで把握できるので、はじめは閉じておく） -->
+        <button type="button" id="jobListToggle" class="sc-collapse-toggle" aria-expanded="false" aria-controls="jobListBody">
+          <span class="sc-section-title" id="sec-list">🗂 今月の予定一覧</span>
+          <span id="jobCount" class="sc-section-count"></span>
+          <span class="sc-collapse-label" aria-hidden="true">表示する ▾</span>
+        </button>
         <div class="sc-filter-tabs" role="group" aria-label="表示の絞り込み">
           <button class="sc-filter-tab active" data-filter="all" type="button">すべて</button>
           <button class="sc-filter-tab" data-filter="confirmed" type="button">確定のみ</button>
           <button class="sc-filter-tab" data-filter="tentative" type="button">仮出勤のみ</button>
         </div>
       </div>
-      <div id="jobList" class="sc-joblist"></div>
-      <div id="workTypeSummary" class="sc-worktype-summary"></div>
-      <div class="sc-export-actions">
-        <button id="copyJobs" class="sc-btn sc-btn-outline sc-btn-sm">📋 予定一覧をコピー</button>
+      <div id="jobListBody" hidden>
+        <div id="jobList" class="sc-joblist"></div>
+        <div id="workTypeSummary" class="sc-worktype-summary"></div>
+        <div class="sc-export-actions">
+          <button id="copyJobs" class="sc-btn sc-btn-outline sc-btn-sm">📋 予定一覧をコピー</button>
+        </div>
       </div>
     </div>
   </section>
@@ -597,6 +603,6 @@
     </div>
   </div>
 
-  <script src="schedule.js?v=56"></script>
+  <script src="schedule.js?v=57"></script>
 </body>
 </html>

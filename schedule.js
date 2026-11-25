@@ -879,6 +879,24 @@ function escapeHtml(str) {
     .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 
+const JOBLIST_OPEN_STORE = 'ms-schedule-joblist-open';
+
+function loadJobListOpen() {
+  try { return localStorage.getItem(JOBLIST_OPEN_STORE) === '1'; } catch (err) { return false; }
+}
+
+function setJobListOpen(open) {
+  const body = $('jobListBody');
+  const btn = $('jobListToggle');
+  const sec = $('printJobListSection');
+  if (!body || !btn || !sec) return;
+  body.hidden = !open;
+  btn.setAttribute('aria-expanded', String(open));
+  sec.classList.toggle('sc-joblist-collapsed', !open);
+  const label = btn.querySelector('.sc-collapse-label');
+  if (label) label.textContent = open ? '閉じる ▴' : '表示する ▾';
+}
+
 function renderAll() {
   renderMonthNav();
   renderCalendar();
@@ -1128,7 +1146,7 @@ function jobFormHtml(f) {
         </label>
 
         <label class="sc-field">
-          <span class="sc-field-label">業務内容${f.status === 'confirmed' ? ' <span aria-hidden="true">*</span>' : '（確定時は必須）'}</span>
+          <span class="sc-field-label">業務内容</span>
           <input id="fWorkType" class="sc-input" type="text" list="workTypeList"
             value="${escapeHtml(f.workType)}" placeholder="例）設置・工事／点検・保守" autocomplete="off">
         </label>
@@ -3354,11 +3372,6 @@ function submitMultiJobs() {
   if (!view.multi.size) { toast('枠を選んでください', true); return; }
   if (!view.form.titleSel) { toast('案件名を選択してください', true); $('fTitle').focus(); return; }
   if (!base.title) { toast('案件名を入力してください', true); $('fTitleFree').focus(); return; }
-  if (base.status === 'confirmed' && !base.workType) {
-    toast('確定にするには業務内容を入力してください', true);
-    $('fWorkType').focus();
-    return;
-  }
   if (!base.allDay && (toMinutes(base.start) === null || toMinutes(base.end) === null)) {
     toast('開始・終了時刻を入力してください', true);
     return;
@@ -3466,14 +3479,6 @@ async function applyBulkEdit() {
   const updatedById = {};
   targets.forEach((j) => { updatedById[j.id] = applyJobChanges(j, changes, at); });
 
-  const missingWork = Object.keys(updatedById).filter((id) => updatedById[id].status === 'confirmed' && !(updatedById[id].workType || '').trim());
-  if (missingWork.length) {
-    toast(`業務内容が未入力の予定が${missingWork.length}件あります。確定にするには業務内容も入力してください`, true);
-    const el = $('bWorkType');
-    if (el) el.focus();
-    return;
-  }
-
   const labels = [];
   if (changes.subject) labels.push(`タイトル→${changes.subject}`);
   if (changes.title) labels.push(`案件名→${changes.title}`);
@@ -3508,14 +3513,8 @@ async function bulkConfirmTentatives() {
   const b = view.bulkForm = readBulkForm();
   const tentative = bulkTargets().filter((j) => j.status === 'tentative');
   if (!tentative.length) return;
+  // 下の「業務内容」に入力があれば、業務内容が空の仮出勤にだけ入れる（空のままでも確定できる）
   const fallbackWork = b.workType.trim();
-  const missing = tentative.filter((j) => !(j.workType || '').trim());
-  if (missing.length && !fallbackWork) {
-    toast(`業務内容が未入力の仮出勤が${missing.length}件あります。下の「業務内容」を入力してから確定してください`, true);
-    const el = $('bWorkType');
-    if (el) el.focus();
-    return;
-  }
   const lines = tentative.map((j) => `・${formatDate(j.date)} ${j.allDay ? '終日' : j.start + '〜' + j.end} ${jobHeading(j)}`).join('\n');
   if (!(await customConfirm(`仮出勤 ${tentative.length}件 を確定にします。\n\n${lines}\n\nよろしいですか？`))) return;
 
@@ -3525,7 +3524,7 @@ async function bulkConfirmTentatives() {
   state.jobs = state.jobs.map((j) => {
     if (!ids.has(j.id)) return j;
     const changes = { status: 'confirmed' };
-    if (!(j.workType || '').trim()) changes.workType = fallbackWork;
+    if (!(j.workType || '').trim() && fallbackWork) changes.workType = fallbackWork;
     return applyJobChanges(j, changes, at);
   });
   tentative.forEach((j) => { if (state.wishes[j.date] === WISH_OFF) setWish(j.date, null, true); });
@@ -3565,11 +3564,6 @@ function submitJob(ev) {
   if (!draft.title) {
     toast('案件名を入力してください', true);
     $('fTitleFree').focus();
-    return;
-  }
-  if (draft.status === 'confirmed' && !draft.workType) {
-    toast('確定にするには業務内容を入力してください', true);
-    $('fWorkType').focus();
     return;
   }
   if (!draft.date) {
@@ -5416,7 +5410,6 @@ function voiceMissing(d) {
   if (!d.date) out.push('date');
   if (!d.allDay && !(d.start && d.end)) out.push(d.start ? 'end' : 'time');
   if (!d.project) out.push('project');
-  if ((d.status || 'confirmed') === 'confirmed' && !d.workType) out.push('workType');
   return out;
 }
 
@@ -5542,8 +5535,8 @@ function renderVoice() {
     chips.push('<span class="sc-voice-chips-label">案件名</span>');
     state.settings.projects.forEach((p) => chips.push(voiceChipHtml(p, `data-voice-project="${escapeHtml(p)}"`)));
   }
-  if (miss.includes('workType')) {
-    chips.push('<span class="sc-voice-chips-label">業務内容</span>');
+  if (!d.workType) {
+    chips.push('<span class="sc-voice-chips-label">業務内容（任意）</span>');
     voiceCtx().workTypes.slice(0, 10).forEach((w) => chips.push(voiceChipHtml(w, `data-voice-work="${escapeHtml(w)}"`)));
   }
   chips.push('<span class="sc-voice-chips-label">区分</span>');
@@ -6628,6 +6621,14 @@ function bindEvents() {
   elConflictBanner.addEventListener('click', gotoHandler);
   elJobList.addEventListener('click', gotoHandler);
 
+  // 今月の予定一覧の開閉（はじめは閉じておく。開いた状態はこの端末に覚えておく）
+  setJobListOpen(loadJobListOpen());
+  $('jobListToggle').addEventListener('click', () => {
+    const open = !$('jobListBody').hidden;
+    setJobListOpen(!open);
+    try { localStorage.setItem(JOBLIST_OPEN_STORE, open ? '0' : '1'); } catch (err) { /* 保存できなくても動く */ }
+  });
+
   // 予定一覧の絞り込み
   document.querySelectorAll('.sc-filter-tab').forEach((tab) => {
     tab.addEventListener('click', () => {
@@ -6859,6 +6860,8 @@ function bindEvents() {
 
   document.querySelectorAll('.sc-menu-item').forEach((item) => {
     item.addEventListener('click', () => {
+      // メニューから「一覧」を選んだときは、閉じていれば開いてから移動する
+      if (item.dataset.jump === 'list') setJobListOpen(true);
       const target = $('sec-' + item.dataset.jump);
       if (!target) return;
       setActiveMenu(item.dataset.jump);
