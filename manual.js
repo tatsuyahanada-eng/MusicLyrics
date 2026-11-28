@@ -776,27 +776,50 @@
     return `<!doctype html><html lang="ja"><head><meta charset="utf-8">
 <title>引継ぎメモ</title>
 <style>
-  @page { margin: 14mm; }
+  /* A4いっぱいに文字や罫線が張り付くと読みにくいため、用紙の余白に加えて
+     本文側にも「帯（.sheet）」として余白を持たせ、実際に使う横幅を
+     A4の印字可能幅より少し狭く（172mm）して中央に置く。 */
+  @page { size: A4; margin: 16mm 14mm; }
   * { box-sizing: border-box; }
-  body { margin: 0; padding: 0; background: #fff; color: #111;
-    font-family: "Yu Gothic", YuGothic, "Hiragino Kaku Gothic ProN", Meiryo, sans-serif; }
-  .t { font-size: 19px; font-weight: 700; margin: 0 0 2px; }
-  .s { font-size: 13px; color: #444; margin: 0 0 14px; }
-  .m { display: flex; justify-content: space-between; gap: 16px; font-size: 12px; color: #333;
-       border-top: 1px solid #999; border-bottom: 1px solid #999; padding: 6px 2px; margin-bottom: 16px; }
-  table { width: 100%; border-collapse: collapse; font-size: 13px; }
-  th, td { border: 1px solid #999; padding: 7px 10px; text-align: left; vertical-align: top; }
-  th { width: 34%; background: #f0f0f0; font-weight: 700; white-space: nowrap; }
+  html, body { margin: 0; padding: 0; }
+  body { background: #fff; color: #1a1a1a;
+    font-family: "Yu Gothic", YuGothic, "Hiragino Kaku Gothic ProN", Meiryo, sans-serif;
+    -webkit-print-color-adjust: exact; print-color-adjust: exact; color-adjust: exact; }
+  .sheet { max-width: 172mm; margin: 0 auto; }
+  .head { display: flex; align-items: baseline; justify-content: space-between;
+    border-bottom: 2px solid #222; padding-bottom: 8px; margin-bottom: 2px; }
+  .head-label { font-size: 10px; letter-spacing: 3px; color: #888; }
+  .t { font-size: 21px; font-weight: 700; margin: 0; letter-spacing: 2px; }
+  .s { font-size: 14px; font-weight: 600; color: #333; margin: 8px 0 0; }
+  .meta { display: flex; gap: 22px; font-size: 12px; color: #333;
+    background: #f4f4f4; border: 1px solid #ddd; border-radius: 3px;
+    padding: 8px 14px; margin: 14px 0 18px; }
+  .meta-k { display: block; font-size: 10px; letter-spacing: 1px; color: #888; }
+  .meta-v { display: block; font-size: 13px; font-weight: 700; color: #111; margin-top: 2px; }
+  table { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 13px; }
+  th, td { border: 1px solid #bbb; padding: 8px 12px; text-align: left; vertical-align: top;
+    break-inside: avoid; }
+  th { width: 32%; background: #f0f0f0; font-weight: 700; }
   td { white-space: pre-wrap; word-break: break-word; }
+  .foot { margin-top: 22px; padding-top: 6px; border-top: 1px solid #ddd;
+    font-size: 10px; color: #999; text-align: right; }
 </style>
 </head><body>
-  <div class="t">引継ぎメモ</div>
-  ${curNode ? `<div class="s">${esc(curNode.title)}</div>` : ''}
-  <div class="m">
-    <span>受付者：${esc(authorName() || '—')}</span>
-    <span>印刷日時：${esc(fmtTime(Date.now()))}</span>
+  <div class="sheet">
+    <div class="head">
+      <div>
+        <div class="head-label">HANDOVER MEMO</div>
+        <div class="t">引継ぎメモ</div>
+      </div>
+    </div>
+    ${curNode ? `<div class="s">${esc(curNode.title)}</div>` : ''}
+    <div class="meta">
+      <div><span class="meta-k">受付者</span><span class="meta-v">${esc(authorName() || '—')}</span></div>
+      <div><span class="meta-k">印刷日時</span><span class="meta-v">${esc(fmtTime(Date.now()))}</span></div>
+    </div>
+    <table><tbody>${rows}</tbody></table>
+    <div class="foot">Case By Case</div>
   </div>
-  <table><tbody>${rows}</tbody></table>
 </body></html>`;
   }
   // 別ウィンドウを開いて印刷する（iframeが使えなかったときの予備）
