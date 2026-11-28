@@ -879,6 +879,47 @@ function escapeHtml(str) {
     .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 
+/* ---- 画面の配色（ライト／ダーク／端末に合わせる）。この端末だけの設定 ---- */
+const THEME_STORE = 'ms-schedule-theme';
+const THEME_COLORS = { light: '#17233d', dark: '#071319' };   // スマホの上部（ステータスバー）の色
+
+function loadThemePref() {
+  try {
+    const t = localStorage.getItem(THEME_STORE);
+    return t === 'dark' || t === 'auto' ? t : 'light';
+  } catch (err) { return 'light'; }
+}
+
+function systemPrefersDark() {
+  return !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+}
+
+function applyTheme(pref) {
+  const dark = pref === 'dark' || (pref === 'auto' && systemPrefersDark());
+  document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute('content', dark ? THEME_COLORS.dark : THEME_COLORS.light);
+  document.querySelectorAll('[data-theme-pick]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.themePick === pref)));
+}
+
+function bindTheme() {
+  applyTheme(loadThemePref());
+  document.querySelectorAll('[data-theme-pick]').forEach((b) => {
+    b.addEventListener('click', () => {
+      const pref = b.dataset.themePick;
+      try { localStorage.setItem(THEME_STORE, pref); } catch (err) { /* 保存できなくても、いまの画面には反映する */ }
+      applyTheme(pref);
+    });
+  });
+  // 「端末に合わせる」のときは、端末側の切り替えにもついていく
+  if (window.matchMedia) {
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const onChange = () => { if (loadThemePref() === 'auto') applyTheme('auto'); };
+    if (mq.addEventListener) mq.addEventListener('change', onChange);
+    else if (mq.addListener) mq.addListener(onChange);
+  }
+}
+
 const JOBLIST_OPEN_STORE = 'ms-schedule-joblist-open';
 
 function loadJobListOpen() {
@@ -1071,7 +1112,8 @@ function jobBarHtml(j, dateKey, slotId, conflicts, style, extraCls) {
   if (rgb) {
     if (j.status === 'tentative') {
       const textColor = relativeLuminance(rgb) > 0.6 ? '#3a2a06' : customHex;
-      colorStyle = `background:${tintWithWhite(rgb, 0.22)};border-color:${customHex};color:${textColor};`;
+      colorStyle = `background:${tintWithWhite(rgb, 0.22)};border-color:${customHex};color:${textColor};--vbar-c:${customHex};`;
+      cls.push('sc-vbar-custom-t');   // ダークのときは、地の色と混ぜた暗い背景にする
     } else {
       const textColor = relativeLuminance(rgb) > 0.55 ? '#1f2937' : '#fff';
       colorStyle = `background:${customHex};color:${textColor};`;
@@ -6374,6 +6416,7 @@ function bindEvents() {
   bindVoice();
   bindRoutines();
   bindSearch();
+  bindTheme();
   bindSheetSwipe();
   bindMonthSwipe();
   let resizeTimer = 0;
