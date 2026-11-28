@@ -1,5 +1,8 @@
 package dev.hanada.tubevault.ui
 
+import kotlinx.coroutines.delay
+import dev.hanada.tubevault.core.formatBytes
+import dev.hanada.tubevault.core.BackupManager
 import android.net.Uri
 import android.os.Bundle
 import androidx.lifecycle.ViewModel
@@ -556,5 +559,54 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
 
     fun consumeToast() {
         _toast.value = null
+    }
+
+    fun backup(target: Uri, includeMedia: Boolean) {
+        if (_busyMessage.value != null) return
+        viewModelScope.launch {
+            _busyMessage.value = "バックアップを作成しています…"
+            val result = runCatching {
+                BackupManager.backup(container.appContext, container.database, target, includeMedia) { p ->
+                    _busyMessage.value = "バックアップを作成しています… ${progressText(p)}"
+                }
+            }
+            _busyMessage.value = null
+            _toast.value = result.fold(
+                onSuccess = { "バックアップを保存しました" },
+                onFailure = { "バックアップに失敗しました: ${it.message}" },
+            )
+        }
+    }
+
+    fun restore(source: Uri) {
+        if (_busyMessage.value != null) return
+        viewModelScope.launch {
+            _busyMessage.value = "復元しています…"
+            container.playback.stop()
+            val result = runCatching {
+                BackupManager.stageRestore(container.appContext, source) { p ->
+                    _busyMessage.value = "復元しています… ${progressText(p)}"
+                }
+            }
+            result.onSuccess {
+                _busyMessage.value = "復元が完了しました。アプリを再起動します…"
+                delay(RESTART_DELAY_MS)
+                BackupManager.restartApp(container.appContext)
+            }.onFailure {
+                _busyMessage.value = null
+                _toast.value = "復元に失敗しました: ${it.message}"
+            }
+        }
+    }
+
+    private fun progressText(p: BackupManager.Progress): String =
+        if (p.totalBytes > 0) {
+            "${(p.doneBytes * 100 / p.totalBytes).coerceIn(0, 100)}%"
+        } else {
+            formatBytes(p.doneBytes)
+        }
+
+    private companion object {
+        const val RESTART_DELAY_MS = 1_200L
     }
 }

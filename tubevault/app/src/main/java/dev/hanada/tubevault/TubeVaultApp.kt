@@ -4,6 +4,7 @@ import android.app.Application
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
+import dev.hanada.tubevault.core.BackupManager
 import dev.hanada.tubevault.data.AppDatabase
 import dev.hanada.tubevault.data.LibraryRepository
 import dev.hanada.tubevault.data.SettingsStore
@@ -60,6 +61,8 @@ class TubeVaultApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // Must run before anything opens the database or reads settings.
+        BackupManager.applyPendingRestore(this)
         container = AppContainer(this)
         createNotificationChannel()
 

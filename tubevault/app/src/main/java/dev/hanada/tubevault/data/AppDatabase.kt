@@ -9,7 +9,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [CategoryEntity::class, MediaItemEntity::class, LyricsCacheEntity::class],
-    version = 6,
+    version = AppDatabase.VERSION,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -21,6 +21,9 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun lyricsCacheDao(): LyricsCacheDao
 
     companion object {
+        /** Bumped with every migration; a backup from a newer schema is refused. */
+        const val VERSION = 6
+
         /** Adds folder nesting. Existing folders default to top-level (null). */
         private val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {

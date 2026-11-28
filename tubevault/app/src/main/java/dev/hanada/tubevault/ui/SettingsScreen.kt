@@ -1,5 +1,12 @@
 package dev.hanada.tubevault.ui
 
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.AlertDialog
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -55,6 +62,68 @@ fun SettingsScreen(
             snackbarHostState.showSnackbar(it)
             viewModel.consumeToast()
         }
+    }
+
+    var showBackupChoice by remember { mutableStateOf(false) }
+    var showRestoreConfirm by remember { mutableStateOf(false) }
+    var backupWithMedia by remember { mutableStateOf(false) }
+
+    val backupLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/zip"),
+    ) { uri -> uri?.let { viewModel.backup(it, backupWithMedia) } }
+    val restoreLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri -> uri?.let(viewModel::restore) }
+
+    if (showBackupChoice) {
+        AlertDialog(
+            onDismissRequest = { showBackupChoice = false },
+            title = { Text("バックアップの内容") },
+            text = {
+                Text(
+                    "「動画も含める」はファイル1つで移行できますが、動画の分だけ大きくなります。\n\n" +
+                        "「一覧と設定のみ」を選んだ場合は、新しい端末で復元する前に " +
+                        "Android/data/dev.hanada.tubevault/files/${Storage.ROOT_DIR_NAME}/ フォルダを" +
+                        "PC などで同じ場所にコピーしておいてください。",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showBackupChoice = false
+                    backupWithMedia = true
+                    backupLauncher.launch("YDPlayer-backup-${backupStamp()}-full.zip")
+                }) { Text("動画も含める") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    showBackupChoice = false
+                    backupWithMedia = false
+                    backupLauncher.launch("YDPlayer-backup-${backupStamp()}.zip")
+                }) { Text("一覧と設定のみ") }
+            },
+        )
+    }
+
+    if (showRestoreConfirm) {
+        AlertDialog(
+            onDismissRequest = { showRestoreConfirm = false },
+            title = { Text("バックアップから復元") },
+            text = {
+                Text(
+                    "今この端末にある一覧・再生記録・設定は、バックアップの内容に置き換わります。" +
+                        "復元が終わるとアプリが再起動します。",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showRestoreConfirm = false
+                    restoreLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*"))
+                }) { Text("ファイルを選ぶ") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRestoreConfirm = false }) { Text("キャンセル") }
+            },
+        )
     }
 
     // The browser tab is what actually changes the sign-in state, so pick
@@ -134,6 +203,38 @@ fun SettingsScreen(
             ) {
                 OutlinedButton(onClick = viewModel::pruneMissing) { Text("不明なファイルを整理") }
                 OutlinedButton(onClick = viewModel::refresh) { Text("再計算") }
+            }
+
+            HorizontalDivider(modifier = Modifier.padding(vertical = 20.dp))
+
+            SettingSection("機種変更（バックアップと復元）")
+            Text(
+                text = "フォルダ構成・再生記録・歌詞の修正・設定を1つのファイルにまとめます。" +
+                    "新しい端末でこのアプリを入れ、「復元」でそのファイルを選ぶと元どおりになります。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(
+                modifier = Modifier.padding(top = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedButton(onClick = { showBackupChoice = true }, enabled = busy == null) {
+                    Text("バックアップを作成")
+                }
+                OutlinedButton(onClick = { showRestoreConfirm = true }, enabled = busy == null) {
+                    Text("復元")
+                }
+            }
+            if (busy != null) {
+                Row(
+                    modifier = Modifier.padding(top = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    CircularProgressIndicator(modifier = Modifier.size(20.dp))
+                    Text(busy.orEmpty(), style = MaterialTheme.typography.bodySmall)
+                }
             }
 
             HorizontalDivider(modifier = Modifier.padding(vertical = 20.dp))
@@ -287,3 +388,6 @@ private fun SettingSection(title: String) {
         modifier = Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 8.dp),
     )
 }
+
+private fun backupStamp(): String =
+    java.text.SimpleDateFormat("yyyyMMdd-HHmm", java.util.Locale.US).format(java.util.Date())
