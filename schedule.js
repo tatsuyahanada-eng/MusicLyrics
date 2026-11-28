@@ -908,6 +908,7 @@ function renderAll() {
   renderIcsPreview();
   renderTodos();
   renderRoutines();
+  renderSearchResults();
 }
 
 function renderMonthNav() {
@@ -3697,20 +3698,22 @@ function startEdit(id) {
 }
 
 /** 予定を複製する。同じ内容の新規登録フォームを開くだけで、その場ではまだ登録しない */
-function startDuplicate(id) {
+function startDuplicate(id, targetDate) {
   const job = state.jobs.find((j) => j.id === id);
   if (!job) return;
-  view.selected = job.date;
+  const date = targetDate || job.date;
+  view.selected = date;
+  view.slot = null;
   view.editingId = null;
   view.confirming = false;
   view.formOpen = true;
   view.ack = false;
-  view.form = formFromJob(job);
-  const d = fromKey(job.date);
+  view.form = Object.assign(formFromJob(job), { date: date });
+  const d = fromKey(date);
   view.year = d.getFullYear();
   view.month = d.getMonth();
   renderAll();
-  toast('内容を複製しました。日時を確認して登録してください');
+  toast(targetDate && targetDate !== job.date ? `内容を${formatDate(date)}に複製しました。確認して登録してください` : '内容を複製しました。日時を確認して登録してください');
   const el = $('fDate');
   if (el) el.focus();
 }
@@ -3732,6 +3735,296 @@ async function deleteJob(id) {
   saveState();
   renderAll();
   offerUndo(undoSnap, '予定を削除しました');
+}
+
+/* ------------------------------------------------------------
+   予定の検索（過去の分も含めて探し、内容の確認・カレンダーで開く・編集・複製）
+   ------------------------------------------------------------ */
+
+const SEARCH_PAGE = 50;   // 一度に出す件数（「さらに表示」で増やす）
+const search = { open: false, q: '', period: 'all', status: 'all', project: '', limit: SEARCH_PAGE, expanded: null, dupDate: {} };
+
+/** 比べやすい形にそろえる（全角・半角、大文字・小文字、ひらがな・カタカナの違いを無視する） */
+function searchNormalize(str) {
+  return String(str || '').normalize('NFKC').toLowerCase()
+    .replace(/[ぁ-ゖ]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 0x60))
+    .replace(/\s+/g, ' ');
+}
+
+/** 検索の対象にする文字（各項目に加えて、「11/20」「11月20日」「2026年11月」のような日付の書き方でも探せるようにする） */
+function searchHaystack(j) {
+  const d = fromKey(j.date);
+  const y = d.getFullYear(), m = d.getMonth() + 1, day = d.getDate();
+  const parts = [j.subject, j.title, j.client, j.storeName, j.place, j.address, j.workType, j.note,
+    jobVisits(j).join(' '),
+    j.status === 'tentative' ? '仮出勤 仮' : '確定',
+    j.date, `${y}/${m}/${day}`, `${m}/${day}`, `${y}年${m}月${day}日`, `${m}月${day}日`, `${y}年${m}月`, `${WD[d.getDay()]}曜`];
+  return searchNormalize(parts.filter(Boolean).join(' \u0001 '));
+}
+
+function searchTerms(q) {
+  return searchNormalize(q).split(' ').filter(Boolean);
+}
+
+function searchResultsList() {
+  const terms = searchTerms(search.q);
+  const today = todayKey();
+  return state.jobs.filter((j) => {
+    if (search.period === 'past' && j.date >= today) return false;
+    if (search.period === 'future' && j.date < today) return false;
+    if (search.status !== 'all' && (j.status === 'tentative' ? 'tentative' : 'confirmed') !== search.status) return false;
+    if (search.project && (j.title || '') !== search.project) return false;
+    if (!terms.length) return true;
+    const hay = searchHaystack(j);
+    return terms.every((t) => hay.includes(t));
+  }).sort((a, b) => {
+    // 「今日以降」は近い順、それ以外は新しい順（過去にさかのぼって見ていく）
+    const ka = a.date + (a.allDay ? '00:00' : a.start || '');
+    const kb = b.date + (b.allDay ? '00:00' : b.start || '');
+    return search.period === 'future' ? ka.localeCompare(kb) : kb.localeCompare(ka);
+  });
+}
+
+/** 一致した言葉に印を付ける（文字はエスケープしてから） */
+function searchHighlight(text) {
+  const raw = String(text || '');
+  const terms = search.q.trim().split(/[\s　]+/).filter(Boolean)
+    .map((t) => t.normalize('NFKC')).sort((a, b) => b.length - a.length);
+  if (!terms.length) return escapeHtml(raw);
+  const re = new RegExp('(' + terms.map(voiceEscapeRe).join('|') + ')', 'gi');
+  const norm = raw.normalize('NFKC');
+  // 書き方をそろえると文字数が変わるときは、印を付けずに出す
+  const base = norm.length === raw.length ? raw : null;
+  if (!base) return escapeHtml(raw);
+  let out = '', last = 0, m;
+  re.lastIndex = 0;
+  while ((m = re.exec(norm)) !== null) {
+    if (!m[0]) { re.lastIndex++; continue; }
+    out += escapeHtml(base.slice(last, m.index)) + '<mark>' + escapeHtml(base.slice(m.index, m.index + m[0].length)) + '</mark>';
+    last = m.index + m[0].length;
+  }
+  return out + escapeHtml(base.slice(last));
+}
+
+function searchDefaultDupDate(j) {
+  // 過去の予定を複製するときは今日（カレンダーで選んでいる日が今日以降ならその日）を初期値にする
+  const today = todayKey();
+  if (j.date >= today) return j.date;
+  return view.selected && view.selected >= today ? view.selected : today;
+}
+
+function searchItemHtml(j) {
+  const tentative = j.status === 'tentative';
+  const open = search.expanded === j.id;
+  const time = j.allDay ? '終日' : `${j.start || ''}〜${j.end || ''}`;
+  const sub = jobSubLabel(j);
+  const meta = [j.client, j.storeName].filter(Boolean);
+  const past = j.date < todayKey();
+  let detail = '';
+  if (open) {
+    const rows = [
+      ['日付', formatDate(j.date, 'long') + (holidayName(j.date) ? `（${holidayName(j.date)}）` : '')],
+      ['時間', time],
+      ['状態', tentative ? '仮出勤' : '確定'],
+      ['タイトル', j.subject],
+      ['案件', j.title],
+      ['業態', j.client],
+      ['店舗名', j.storeName],
+      ['業務内容', j.workType],
+      ['場所', j.place],
+    ];
+    const visits = jobVisits(j);
+    const dup = search.dupDate[j.id] || searchDefaultDupDate(j);
+    detail = `<div class="sc-search-detail">
+      <dl class="sc-search-dl">
+        ${rows.filter((r) => (r[1] || '').trim()).map((r) => `<dt>${r[0]}</dt><dd>${searchHighlight(r[1])}</dd>`).join('')}
+        ${visits.map((addr, i) => `<dt>${visits.length > 1 ? '住所' + (i + 1) : '住所'}</dt><dd>${searchHighlight(addr)}
+          <a class="sc-map-icon" href="${escapeHtml(mapUrl('google', addr))}" target="_blank" rel="noopener" title="Googleマップで開く">🗺️</a></dd>`).join('')}
+        ${(j.note || '').trim() ? `<dt>メモ</dt><dd class="sc-search-note">${searchHighlight(j.note)}</dd>` : ''}
+      </dl>
+      <div class="sc-search-actions">
+        <button type="button" class="sc-btn sc-btn-sm sc-btn-outline" data-search-open="${j.id}">📅 カレンダーで開く</button>
+        <button type="button" class="sc-btn sc-btn-sm sc-btn-outline" data-search-edit="${j.id}">編集</button>
+      </div>
+      <div class="sc-search-dup">
+        <label for="searchDup-${j.id}">複製先の日付</label>
+        <input id="searchDup-${j.id}" class="sc-input sc-input-sm" type="date" value="${escapeHtml(dup)}" data-search-dupdate="${j.id}">
+        <button type="button" class="sc-btn sc-btn-sm" data-search-dup="${j.id}">この日に複製</button>
+      </div>
+    </div>`;
+  }
+  return `<div class="sc-search-item ${tentative ? 'sc-search-tentative' : 'sc-search-confirmed'}${open ? ' sc-search-open' : ''}${past ? ' sc-search-past' : ''}">
+    <button type="button" class="sc-search-row" data-search-toggle="${j.id}" aria-expanded="${open}">
+      <span class="sc-search-date">${escapeHtml(formatDate(j.date))}<small>${escapeHtml(time)}</small></span>
+      <span class="sc-search-main">
+        <span class="sc-search-head"><span class="sc-search-status">${tentative ? '仮' : '確定'}</span>${searchHighlight(jobHeading(j))}</span>
+        ${sub || meta.length ? `<span class="sc-search-sub">${[sub].concat(meta).filter(Boolean).map(searchHighlight).join(' / ')}</span>` : ''}
+      </span>
+      <span class="sc-search-chev" aria-hidden="true">${open ? '▴' : '▾'}</span>
+    </button>
+    ${detail}
+  </div>`;
+}
+
+function renderSearchResults() {
+  if (!search.open) return;
+  const list = searchResultsList();
+  const box = $('searchResults');
+  const countEl = $('searchCount');
+  const filtered = search.q.trim() || search.period !== 'all' || search.status !== 'all' || search.project;
+  if (!state.jobs.length) {
+    countEl.textContent = '';
+    box.innerHTML = '<p class="sc-empty-note">まだ予定が登録されていません。</p>';
+    return;
+  }
+  if (!list.length) {
+    countEl.textContent = '0件';
+    box.innerHTML = '<p class="sc-empty-note">見つかりませんでした。言葉を短くするか、絞り込みを「すべて」に戻してみてください。</p>';
+    return;
+  }
+  countEl.textContent = filtered ? `${list.length}件見つかりました` : `全${list.length}件（新しい順）`;
+  const shown = list.slice(0, search.limit);
+  let html = '', lastMonth = '';
+  shown.forEach((j) => {
+    const ym = j.date.slice(0, 7);
+    if (ym !== lastMonth) {
+      lastMonth = ym;
+      const n = list.filter((x) => x.date.slice(0, 7) === ym).length;
+      html += `<p class="sc-search-month">${Number(ym.slice(0, 4))}年${Number(ym.slice(5, 7))}月<span>${n}件</span></p>`;
+    }
+    html += searchItemHtml(j);
+  });
+  if (list.length > shown.length) {
+    html += `<button type="button" class="sc-btn sc-btn-outline sc-btn-block" data-search-more>さらに表示（残り${list.length - shown.length}件）</button>`;
+  }
+  box.innerHTML = html;
+}
+
+function refreshSearchProjectOptions() {
+  const sel = $('searchProject');
+  if (!sel) return;
+  const names = [];
+  state.settings.projects.concat(state.jobs.map((j) => j.title || '')).forEach((n) => {
+    if (n && !names.includes(n)) names.push(n);
+  });
+  if (search.project && !names.includes(search.project)) search.project = '';
+  sel.innerHTML = '<option value="">案件：すべて</option>'
+    + names.map((n) => `<option value="${escapeHtml(n)}" ${n === search.project ? 'selected' : ''}>${escapeHtml(n)}</option>`).join('');
+}
+
+function syncSearchSegments() {
+  document.querySelectorAll('[data-search-period]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.searchPeriod === search.period)));
+  document.querySelectorAll('[data-search-status]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.searchStatus === search.status)));
+}
+
+function openSearch() {
+  if (search.open) return;
+  search.open = true;
+  search.limit = SEARCH_PAGE;
+  $('searchOverlay').hidden = false;
+  document.body.classList.add('sc-modal-open-body');
+  refreshSearchProjectOptions();
+  syncSearchSegments();
+  $('searchInput').value = search.q;
+  renderSearchResults();
+  syncHistoryLayers();
+  // スマホでは、開いてすぐキーボードが出ると結果が隠れるので、パソコンのときだけ入力欄へ
+  if (!isNarrow()) setTimeout(() => $('searchInput').focus(), 30);
+}
+
+function closeSearch(skipHistory) {
+  if (!search.open) return;
+  search.open = false;
+  $('searchOverlay').hidden = true;
+  const sheet = elSideAside && elSideAside.classList.contains('sc-side-modal-open');
+  if (!sheet && !voice.open && !routineSheetOpen) document.body.classList.remove('sc-modal-open-body');
+  if (!skipHistory) syncHistoryLayers();
+}
+
+/** 検索結果から、その予定の日をカレンダーで開く */
+function searchOpenJob(id) {
+  const job = state.jobs.find((j) => j.id === id);
+  if (!job) return;
+  closeSearch(true);
+  selectDate(job.date, { popup: true });
+  syncHistoryLayers();
+  setTimeout(() => scrollToDay(job.date, true), 60);
+}
+
+function searchEditJob(id) {
+  if (!state.jobs.some((j) => j.id === id)) return;
+  closeSearch(true);
+  startEdit(id);
+  syncHistoryLayers();
+  setTimeout(() => { const j = state.jobs.find((x) => x.id === id); if (j) scrollToDay(j.date, true); }, 60);
+}
+
+function searchDuplicateJob(id) {
+  const job = state.jobs.find((j) => j.id === id);
+  if (!job) return;
+  const input = $('searchDup-' + id);
+  const target = input && /^\d{4}-\d{2}-\d{2}$/.test(input.value) ? input.value : searchDefaultDupDate(job);
+  closeSearch(true);
+  startDuplicate(id, target);
+  syncHistoryLayers();
+  setTimeout(() => scrollToDay(target, true), 60);
+}
+
+function bindSearch() {
+  $('searchBtn').addEventListener('click', openSearch);
+  $('searchClose').addEventListener('click', () => closeSearch());
+  $('searchOverlay').addEventListener('click', (ev) => { if (ev.target === $('searchOverlay')) closeSearch(); });
+  let typingTimer = null;
+  $('searchInput').addEventListener('input', (ev) => {
+    search.q = ev.target.value;
+    search.limit = SEARCH_PAGE;
+    search.expanded = null;
+    clearTimeout(typingTimer);
+    typingTimer = setTimeout(renderSearchResults, 120);
+  });
+  $('searchInput').addEventListener('keydown', (ev) => {
+    // 決定（Enter）でキーボードを閉じて、結果を見やすくする
+    if (ev.key === 'Enter') { ev.preventDefault(); clearTimeout(typingTimer); renderSearchResults(); ev.target.blur(); }
+  });
+  $('searchProject').addEventListener('change', (ev) => {
+    search.project = ev.target.value;
+    search.limit = SEARCH_PAGE;
+    renderSearchResults();
+  });
+  document.querySelector('.sc-search-filters').addEventListener('click', (ev) => {
+    const p = ev.target.closest('[data-search-period]');
+    const s = ev.target.closest('[data-search-status]');
+    if (!p && !s) return;
+    if (p) search.period = p.dataset.searchPeriod;
+    if (s) search.status = s.dataset.searchStatus;
+    search.limit = SEARCH_PAGE;
+    syncSearchSegments();
+    renderSearchResults();
+  });
+  $('searchResults').addEventListener('click', (ev) => {
+    const t = ev.target.closest('[data-search-toggle]');
+    if (t) {
+      search.expanded = search.expanded === t.dataset.searchToggle ? null : t.dataset.searchToggle;
+      renderSearchResults();
+      const item = $('searchResults').querySelector(`[data-search-toggle="${t.dataset.searchToggle}"]`);
+      if (item && search.expanded) item.closest('.sc-search-item').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      return;
+    }
+    const o = ev.target.closest('[data-search-open]');
+    if (o) { searchOpenJob(o.dataset.searchOpen); return; }
+    const e = ev.target.closest('[data-search-edit]');
+    if (e) { searchEditJob(e.dataset.searchEdit); return; }
+    const d = ev.target.closest('[data-search-dup]');
+    if (d) { searchDuplicateJob(d.dataset.searchDup); return; }
+    if (ev.target.closest('[data-search-more]')) {
+      search.limit += SEARCH_PAGE;
+      renderSearchResults();
+    }
+  });
+  $('searchResults').addEventListener('change', (ev) => {
+    const d = ev.target.closest('[data-search-dupdate]');
+    if (d) search.dupDate[d.dataset.searchDupdate] = d.value;
+  });
 }
 
 /* ------------------------------------------------------------
@@ -4174,7 +4467,7 @@ function closeRoutineSheet(skipHistory) {
   routineSheetOpen = false;
   $('routineOverlay').hidden = true;
   const sheet = elSideAside && elSideAside.classList.contains('sc-side-modal-open');
-  if (!sheet && !voice.open) document.body.classList.remove('sc-modal-open-body');
+  if (!sheet && !voice.open && !search.open) document.body.classList.remove('sc-modal-open-body');
   if (!skipHistory) syncHistoryLayers();
 }
 function renderRoutineSheet() {
@@ -5116,7 +5409,7 @@ function updateSideModalState() {
   if (!elSideAside) return;
   const open = isNarrow() && (view.paint === 'multi' ? view.popup : (view.formOpen || view.popup));
   elSideAside.classList.toggle('sc-side-modal-open', open);
-  document.body.classList.toggle('sc-modal-open-body', open || voice.open);
+  document.body.classList.toggle('sc-modal-open-body', open || voice.open || search.open || routineSheetOpen);
   renderMultiBar();
   syncHistoryLayers();
 }
@@ -5575,7 +5868,7 @@ function closeVoice(skipHistory) {
   voice.open = false;
   $('voiceOverlay').hidden = true;
   const sheet = elSideAside && elSideAside.classList.contains('sc-side-modal-open');
-  if (!sheet) document.body.classList.remove('sc-modal-open-body');
+  if (!sheet && !search.open && !routineSheetOpen) document.body.classList.remove('sc-modal-open-body');
   if (!skipHistory) syncHistoryLayers();
 }
 
@@ -5782,7 +6075,7 @@ let historyIgnorePops = 0;
 function syncHistoryLayers() {
   if (!window.history || !history.pushState) return;
   const sheetOpen = elSideAside && elSideAside.classList.contains('sc-side-modal-open');
-  const want = (view.paint === 'multi' && isNarrow() ? 1 : 0) + (sheetOpen ? 1 : 0) + (voice.open ? 1 : 0) + (routineSheetOpen ? 1 : 0);
+  const want = (view.paint === 'multi' && isNarrow() ? 1 : 0) + (sheetOpen ? 1 : 0) + (voice.open ? 1 : 0) + (routineSheetOpen ? 1 : 0) + (search.open ? 1 : 0);
   while (historyPushed < want) {
     history.pushState({ vcLayer: historyPushed + 1 }, '');
     historyPushed++;
@@ -5804,6 +6097,7 @@ function onHistoryPop() {
     return;
   }
   if (voice.open) { closeVoice(true); return; }
+  if (search.open) { closeSearch(true); return; }
   if (routineSheetOpen) { closeRoutineSheet(true); return; }
   if (elSideAside.classList.contains('sc-side-modal-open')) { closeForm(); return; }
   if (view.paint === 'multi') { setPaintMode(null); return; }
@@ -6065,6 +6359,7 @@ function bindEvents() {
   $('fabAdd').addEventListener('click', openQuickAdd);
   bindVoice();
   bindRoutines();
+  bindSearch();
   bindSheetSwipe();
   bindMonthSwipe();
   let resizeTimer = 0;
@@ -6944,6 +7239,7 @@ function bindEvents() {
     if (ev.key === 'Escape' && !elConfirmOverlay.hidden) { closeCustomConfirm(false); return; }
     if (ev.key === 'Escape' && voice.open) { closeVoice(); return; }
     if (ev.key === 'Escape' && routineSheetOpen) { closeRoutineSheet(); return; }
+    if (ev.key === 'Escape' && search.open) { closeSearch(); return; }
     if (ev.key === 'Escape' && moveDrag) { finishMoveDrag(false); painting = false; paintTouched.clear(); return; }
     // Ctrl+Z（⌘Z）で、直前の移動・削除・まとめて操作を元に戻す
     if ((ev.ctrlKey || ev.metaKey) && !ev.shiftKey && ev.key.toLowerCase() === 'z' && undoEntry && !ev.target.matches('input, textarea, select')) {

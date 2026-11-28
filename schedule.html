@@ -13,7 +13,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="VertiCale">
-  <link rel="stylesheet" href="schedule.css?v=57">
+  <link rel="stylesheet" href="schedule.css?v=58">
 </head>
 <body class="sc-body">
 
@@ -33,6 +33,7 @@
       </nav>
 
       <div class="sc-header-right">
+        <button id="searchBtn" class="sc-header-search" type="button" aria-label="予定を検索" title="登録した予定を検索（過去の分も）">🔍<span class="sc-header-search-label">検索</span></button>
         <span id="syncBadge" class="sc-header-badge" title="同期の状態">—</span>
         <button id="installBtn" class="sc-header-install" type="button" hidden>アプリとして追加</button>
       </div>
@@ -131,6 +132,35 @@
         <button id="routineSheetClose" class="sc-voice-close" type="button" aria-label="閉じる">✕</button>
       </div>
       <div id="routineSheetBody" class="sc-rt-sheet-body"></div>
+    </div>
+  </div>
+
+  <!-- 予定の検索（過去の分も含めて探し、内容の確認・カレンダーで開く・編集・複製ができる） -->
+  <div id="searchOverlay" class="sc-voice-overlay sc-search-overlay" hidden>
+    <div class="sc-voice-sheet sc-search-sheet" role="dialog" aria-modal="true" aria-labelledby="searchTitle">
+      <div class="sc-voice-head">
+        <strong id="searchTitle">🔍 予定を検索</strong>
+        <button id="searchClose" class="sc-voice-close" type="button" aria-label="閉じる">✕</button>
+      </div>
+      <div class="sc-search-box">
+        <input id="searchInput" class="sc-input" type="search" enterkeyhint="search" autocomplete="off"
+          placeholder="タイトル・案件・店舗・住所・メモなど" aria-label="検索する言葉">
+      </div>
+      <div class="sc-search-filters">
+        <div class="sc-search-seg" role="group" aria-label="期間">
+          <button type="button" data-search-period="all" aria-pressed="true">すべて</button>
+          <button type="button" data-search-period="past" aria-pressed="false">過去</button>
+          <button type="button" data-search-period="future" aria-pressed="false">今日以降</button>
+        </div>
+        <div class="sc-search-seg" role="group" aria-label="状態">
+          <button type="button" data-search-status="all" aria-pressed="true">すべて</button>
+          <button type="button" data-search-status="confirmed" aria-pressed="false">確定</button>
+          <button type="button" data-search-status="tentative" aria-pressed="false">仮出勤</button>
+        </div>
+        <select id="searchProject" class="sc-input sc-input-sm" aria-label="案件で絞り込む"></select>
+      </div>
+      <p id="searchCount" class="sc-search-count" aria-live="polite"></p>
+      <div id="searchResults" class="sc-search-results"></div>
     </div>
   </div>
 
@@ -603,6 +633,6 @@
     </div>
   </div>
 
-  <script src="schedule.js?v=57"></script>
+  <script src="schedule.js?v=58"></script>
 </body>
 </html>
