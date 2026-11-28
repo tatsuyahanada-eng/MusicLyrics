@@ -3818,14 +3818,17 @@ function searchItemHtml(j) {
   const open = search.expanded === j.id;
   const time = j.allDay ? '終日' : `${j.start || ''}〜${j.end || ''}`;
   const sub = jobSubLabel(j);
-  const meta = [j.client, j.storeName].filter(Boolean);
-  const past = j.date < todayKey();
+  const meta = [sub, j.client, j.storeName].filter(Boolean);
+  const today = todayKey();
+  const d = fromKey(j.date);
+  const wd = d.getDay();
+  const hol = holidayName(j.date);
+  const dayCls = hol || wd === 0 ? ' sc-search-sun' : (wd === 6 ? ' sc-search-sat' : '');
   let detail = '';
   if (open) {
     const rows = [
-      ['日付', formatDate(j.date, 'long') + (holidayName(j.date) ? `（${holidayName(j.date)}）` : '')],
+      ['日付', formatDate(j.date, 'long') + (hol ? `（${hol}）` : '')],
       ['時間', time],
-      ['状態', tentative ? '仮出勤' : '確定'],
       ['タイトル', j.subject],
       ['案件', j.title],
       ['業態', j.client],
@@ -3837,30 +3840,38 @@ function searchItemHtml(j) {
     const dup = search.dupDate[j.id] || searchDefaultDupDate(j);
     detail = `<div class="sc-search-detail">
       <dl class="sc-search-dl">
-        ${rows.filter((r) => (r[1] || '').trim()).map((r) => `<dt>${r[0]}</dt><dd>${searchHighlight(r[1])}</dd>`).join('')}
-        ${visits.map((addr, i) => `<dt>${visits.length > 1 ? '住所' + (i + 1) : '住所'}</dt><dd>${searchHighlight(addr)}
-          <a class="sc-map-icon" href="${escapeHtml(mapUrl('google', addr))}" target="_blank" rel="noopener" title="Googleマップで開く">🗺️</a></dd>`).join('')}
-        ${(j.note || '').trim() ? `<dt>メモ</dt><dd class="sc-search-note">${searchHighlight(j.note)}</dd>` : ''}
+        ${rows.filter((r) => (r[1] || '').trim()).map((r) => `<div><dt>${r[0]}</dt><dd>${searchHighlight(r[1])}</dd></div>`).join('')}
+        ${visits.map((addr, i) => `<div><dt>${visits.length > 1 ? '住所' + (i + 1) : '住所'}</dt><dd>${searchHighlight(addr)}
+          <a class="sc-search-map" href="${escapeHtml(mapUrl('google', addr))}" target="_blank" rel="noopener">地図</a></dd></div>`).join('')}
+        ${(j.note || '').trim() ? `<div><dt>メモ</dt><dd class="sc-search-note">${searchHighlight(j.note)}</dd></div>` : ''}
       </dl>
       <div class="sc-search-actions">
-        <button type="button" class="sc-btn sc-btn-sm sc-btn-outline" data-search-open="${j.id}">📅 カレンダーで開く</button>
-        <button type="button" class="sc-btn sc-btn-sm sc-btn-outline" data-search-edit="${j.id}">編集</button>
+        <button type="button" class="sc-search-act" data-search-open="${j.id}">カレンダーで開く</button>
+        <button type="button" class="sc-search-act" data-search-edit="${j.id}">編集</button>
       </div>
       <div class="sc-search-dup">
         <label for="searchDup-${j.id}">複製先の日付</label>
-        <input id="searchDup-${j.id}" class="sc-input sc-input-sm" type="date" value="${escapeHtml(dup)}" data-search-dupdate="${j.id}">
-        <button type="button" class="sc-btn sc-btn-sm" data-search-dup="${j.id}">この日に複製</button>
+        <div class="sc-search-dup-row">
+          <input id="searchDup-${j.id}" class="sc-input sc-input-sm" type="date" value="${escapeHtml(dup)}" data-search-dupdate="${j.id}">
+          <button type="button" class="sc-search-act sc-search-act-primary" data-search-dup="${j.id}">この日に複製</button>
+        </div>
       </div>
     </div>`;
   }
-  return `<div class="sc-search-item ${tentative ? 'sc-search-tentative' : 'sc-search-confirmed'}${open ? ' sc-search-open' : ''}${past ? ' sc-search-past' : ''}">
+  return `<div class="sc-search-item ${tentative ? 'sc-search-tentative' : 'sc-search-confirmed'}${open ? ' sc-search-open' : ''}${j.date < today ? ' sc-search-past' : ''}${j.date === today ? ' sc-search-today' : ''}">
     <button type="button" class="sc-search-row" data-search-toggle="${j.id}" aria-expanded="${open}">
-      <span class="sc-search-date">${escapeHtml(formatDate(j.date))}<small>${escapeHtml(time)}</small></span>
-      <span class="sc-search-main">
-        <span class="sc-search-head"><span class="sc-search-status">${tentative ? '仮' : '確定'}</span>${searchHighlight(jobHeading(j))}</span>
-        ${sub || meta.length ? `<span class="sc-search-sub">${[sub].concat(meta).filter(Boolean).map(searchHighlight).join(' / ')}</span>` : ''}
+      <span class="sc-search-date${dayCls}" aria-label="${escapeHtml(formatDate(j.date, 'long'))}">
+        <span class="sc-search-day">${d.getDate()}</span><span class="sc-search-wd">${WD[wd]}</span>
       </span>
-      <span class="sc-search-chev" aria-hidden="true">${open ? '▴' : '▾'}</span>
+      <span class="sc-search-main">
+        <span class="sc-search-line">
+          <span class="sc-search-status">${tentative ? '仮出勤' : '確定'}</span>
+          <span class="sc-search-time">${escapeHtml(time)}</span>
+        </span>
+        <span class="sc-search-head">${searchHighlight(jobHeading(j))}</span>
+        ${meta.length ? `<span class="sc-search-sub">${meta.map(searchHighlight).join('<i class="sc-search-sep" aria-hidden="true"></i>')}</span>` : ''}
+      </span>
+      <span class="sc-search-chev" aria-hidden="true"></span>
     </button>
     ${detail}
   </div>`;
@@ -3874,28 +3885,31 @@ function renderSearchResults() {
   const filtered = search.q.trim() || search.period !== 'all' || search.status !== 'all' || search.project;
   if (!state.jobs.length) {
     countEl.textContent = '';
-    box.innerHTML = '<p class="sc-empty-note">まだ予定が登録されていません。</p>';
+    box.innerHTML = '<p class="sc-search-empty">まだ予定が登録されていません。</p>';
     return;
   }
   if (!list.length) {
     countEl.textContent = '0件';
-    box.innerHTML = '<p class="sc-empty-note">見つかりませんでした。言葉を短くするか、絞り込みを「すべて」に戻してみてください。</p>';
+    box.innerHTML = '<p class="sc-search-empty">見つかりませんでした。<br>言葉を短くするか、絞り込みを「すべて」に戻してみてください。</p>';
     return;
   }
-  countEl.textContent = filtered ? `${list.length}件見つかりました` : `全${list.length}件（新しい順）`;
+  countEl.innerHTML = filtered ? `<strong>${list.length}</strong>件見つかりました` : `全<strong>${list.length}</strong>件・新しい順`;
   const shown = list.slice(0, search.limit);
-  let html = '', lastMonth = '';
+  const groups = [];
   shown.forEach((j) => {
     const ym = j.date.slice(0, 7);
-    if (ym !== lastMonth) {
-      lastMonth = ym;
-      const n = list.filter((x) => x.date.slice(0, 7) === ym).length;
-      html += `<p class="sc-search-month">${Number(ym.slice(0, 4))}年${Number(ym.slice(5, 7))}月<span>${n}件</span></p>`;
-    }
-    html += searchItemHtml(j);
+    if (!groups.length || groups[groups.length - 1].ym !== ym) groups.push({ ym, items: [] });
+    groups[groups.length - 1].items.push(j);
   });
+  let html = groups.map((g) => {
+    const n = list.filter((x) => x.date.slice(0, 7) === g.ym).length;
+    return `<section class="sc-search-group">
+      <h3 class="sc-search-month"><span class="sc-search-month-y">${Number(g.ym.slice(0, 4))}</span>${Number(g.ym.slice(5, 7))}月<span class="sc-search-month-rule" aria-hidden="true"></span><span class="sc-search-month-n">${n}件</span></h3>
+      <div class="sc-search-list">${g.items.map(searchItemHtml).join('')}</div>
+    </section>`;
+  }).join('');
   if (list.length > shown.length) {
-    html += `<button type="button" class="sc-btn sc-btn-outline sc-btn-block" data-search-more>さらに表示（残り${list.length - shown.length}件）</button>`;
+    html += `<button type="button" class="sc-search-more" data-search-more>さらに表示<span>残り${list.length - shown.length}件</span></button>`;
   }
   box.innerHTML = html;
 }
