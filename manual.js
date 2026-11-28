@@ -766,7 +766,6 @@
   // 印刷する「引継ぎメモ」1枚ぶんのHTML（受付者名・印刷日時つき）を組み立てる。
   // 外部のCSSや画像を一切参照しない、それだけで完結した内容にする。
   function handoverPrintHtml() {
-    const curNode = navPath.length ? findNode(navPath[navPath.length - 1]) : null;
     const rows = fieldListItems.length ? fieldListItems.map((it) => {
       let val;
       if (it.kind === 'check') val = it.checked ? '☑ チェック済み' : '□ 未チェック';
@@ -790,7 +789,6 @@
     border-bottom: 2px solid #222; padding-bottom: 8px; margin-bottom: 2px; }
   .head-label { font-size: 10px; letter-spacing: 3px; color: #888; }
   .t { font-size: 21px; font-weight: 700; margin: 0; letter-spacing: 2px; }
-  .s { font-size: 14px; font-weight: 600; color: #333; margin: 8px 0 0; }
   .meta { display: flex; gap: 22px; font-size: 12px; color: #333;
     background: #f4f4f4; border: 1px solid #ddd; border-radius: 3px;
     padding: 8px 14px; margin: 14px 0 18px; }
@@ -801,8 +799,6 @@
     break-inside: avoid; }
   th { width: 32%; background: #f0f0f0; font-weight: 700; }
   td { white-space: pre-wrap; word-break: break-word; }
-  .foot { margin-top: 22px; padding-top: 6px; border-top: 1px solid #ddd;
-    font-size: 10px; color: #999; text-align: right; }
 </style>
 </head><body>
   <div class="sheet">
@@ -812,13 +808,11 @@
         <div class="t">引継ぎメモ</div>
       </div>
     </div>
-    ${curNode ? `<div class="s">${esc(curNode.title)}</div>` : ''}
     <div class="meta">
       <div><span class="meta-k">受付者</span><span class="meta-v">${esc(authorName() || '—')}</span></div>
       <div><span class="meta-k">印刷日時</span><span class="meta-v">${esc(fmtTime(Date.now()))}</span></div>
     </div>
     <table><tbody>${rows}</tbody></table>
-    <div class="foot">Case By Case</div>
   </div>
 </body></html>`;
   }
