@@ -1886,11 +1886,21 @@ textarea.tm-ff-input { width: 100%; resize: vertical; min-height: 88px; }
 .tm-trip-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; }
 .tm-trip-grid .tm-trip-wide { grid-column: 1 / -1; }
 /* 日付の右に曜日（土＝青・日＝赤）、時刻は「出発〜到着」を1行に並べる */
-.tm-trip-daterow, .tm-trip-timerow { display: flex; align-items: center; gap: 8px; }
-.tm-trip-daterow .tm-input, .tm-trip-timerow .tm-input { flex: 1 1 0; min-width: 0; }
-.tm-trip-dow { flex: 0 0 auto; min-width: 2.6em; font-size: 14px; color: var(--tm-text); }
-.tm-trip-dow.is-sat { color: #4aa3ff; }
-.tm-trip-dow.is-sun { color: #ff5a6e; }
+/* 日付欄：1つの枠の中に「2026-11-30 (月)」と、日付のすぐ横に曜日を並べる。
+   枠（線・背景・フォーカス時の光り方）は外側の .tm-trip-daterow が受け持ち、
+   中の入力欄は日付の文字幅だけにして、残りは空ける。 */
+.tm-trip-daterow {
+  display: flex; align-items: center; gap: 4px; height: 39px; padding: 0 12px;
+  background: rgba(4, 16, 24, 0.8); border: 1px solid var(--tm-line); border-radius: 4px; cursor: text;
+}
+.tm-trip-daterow:focus-within { border-color: var(--tm-cyan); box-shadow: 0 0 0 2px rgba(63,224,224,.2); }
+.tm-trip-daterow .tm-input {
+  flex: 0 0 auto; width: 11ch; min-width: 0; height: 100%; padding: 0;
+  border: 0; background: transparent; box-shadow: none;
+}
+.tm-trip-dow { flex: 0 0 auto; font-size: 14px; font-weight: 400; color: var(--tm-text); }
+.tm-trip-timerow { display: flex; align-items: center; gap: 8px; }
+.tm-trip-timerow .tm-input { flex: 1 1 0; min-width: 0; }
 .tm-trip-timesep { flex: 0 0 auto; color: var(--tm-muted); }
 .tm-trip-timerow .tm-input { height: 39px; padding: 0 6px 0 8px; color-scheme: dark; } /* 他の入力欄と同じ高さに揃える */
 .tm-trip-timecell { display: block; font-size: 11px; color: var(--tm-muted); margin-top: 2px; white-space: nowrap; }

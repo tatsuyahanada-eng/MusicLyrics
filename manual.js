@@ -3964,13 +3964,18 @@
     if (d.getMonth() !== Number(m[2]) - 1) return null; // 2/30 など存在しない日付
     return d.getDay();
   }
-  // 日付欄の右の曜日表示を更新する（土は青・日は赤）
+  // 日付のすぐ横の曜日表示を更新する（日付を入力・変更するたびに呼ぶ）
   function tripSyncDow(prefix) {
     const b = $('#' + prefix + 'Dow'); if (!b) return;
     const w = tripDowOf(tstr(prefix + 'Date'));
     b.textContent = (w == null) ? '' : '(' + TRIP_DOW[w] + ')';
-    b.classList.toggle('is-sat', w === 6);
-    b.classList.toggle('is-sun', w === 0);
+    // 入力欄の幅を、実際に入っている文字（空なら見本の文字）の幅に合わせる。
+    // これで曜日が、枠の端ではなく日付の文字のすぐ後ろに来る。
+    const inp = $('#' + prefix + 'Date'); if (!inp) return;
+    const cs = getComputedStyle(inp);
+    const c = tripSyncDow.ctx || (tripSyncDow.ctx = document.createElement('canvas').getContext('2d'));
+    c.font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+    inp.style.width = Math.ceil(c.measureText(inp.value || inp.placeholder).width) + 3 + 'px';
   }
   // 一覧・Excel用：「2026-11-29(日)」の形
   function tripDateWithDow(v) {
@@ -4374,7 +4379,7 @@
       const okFmt = /^\d{4}-\d{2}-\d{2}$/.test(n);
       teMsg(okFmt ? '' : '日付は「2026-08-01」の形式で入力してください', !okFmt);
       tripSyncDow('te');
-    }); dt.addEventListener('input', () => tripSyncDow('te')); }
+    }); ['input', 'change'].forEach((ev) => dt.addEventListener(ev, () => tripSyncDow('te'))); }
   }
   function tripRoute(r) {
     const dests = String(r.destination || '').split('\n').filter((x) => x);
@@ -4564,7 +4569,7 @@
     dt.value = n;
     tripMsg(/^\d{4}-\d{2}-\d{2}$/.test(n) ? '' : '日付は「2026-08-01」の形式で入力してください', !/^\d{4}-\d{2}-\d{2}$/.test(n));
     tripSyncDow('trip');
-  }); dt.addEventListener('input', () => tripSyncDow('trip')); }
+  }); ['input', 'change'].forEach((ev) => dt.addEventListener(ev, () => tripSyncDow('trip'))); }
   ['tripKm', 'tripRate'].forEach((id) => { const el = $('#' + id); if (el) el.addEventListener('input', tripRecalc); });
   costWire('trip', tripRecalc);
   { const r = $('#tripRound'); if (r) r.addEventListener('change', tripRecalc); }
