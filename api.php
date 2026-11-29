@@ -9,6 +9,13 @@
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store');
 header('X-Content-Type-Options: nosniff');
+// PHPの警告文がJSONに混ざると、画面側では「サーバー応答が不正」としか分からなくなる。
+// 警告は画面に出さずログへ回し、想定外のエラーも理由つきのJSONで返す。
+@ini_set('display_errors', '0');
+set_exception_handler(function ($e) {
+  if (!headers_sent()) { http_response_code(500); header('Content-Type: application/json; charset=utf-8'); }
+  echo json_encode(array('ok' => false, 'error' => 'サーバーでエラーが発生しました：' . $e->getMessage()), JSON_UNESCAPED_UNICODE);
+});
 
 $cfgFile = __DIR__ . '/config.php';
 if (is_file($cfgFile)) require_once $cfgFile;
@@ -2114,6 +2121,8 @@ switch ($action) {
     $b = (isset($d['backup']) && is_array($d['backup'])) ? $d['backup'] : $d;
     if (!isset($b['nodes']) || !is_array($b['nodes'])) fail('バックアップの形式が正しくありません（nodes がありません）');
     $ts = now_ms();
+    // 時刻の列はトランザクションの外で用意しておく（MySQL では列の追加が途中確定を起こすため）
+    $tripTimes = cbc_trip_time_cols_ready($pdo);
     $pdo->beginTransaction();
     try {
       // ---- nodes ----
@@ -2180,13 +2189,15 @@ switch ($action) {
       // ---- trips（交通費）----
       if (isset($b['trips']) && is_array($b['trips'])) {
         $pdo->exec('DELETE FROM trips');
-        $it2 = $pdo->prepare('INSERT INTO trips (id, username, display_name, trip_date, case_name, mode, origin, destination, one_way_km, round_trip, gas_rate, gas_cost, fare_cost, toll_cost, parking_cost, other_cost, total, cost_details, note, depart_time, arrive_time, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
+        $it2 = $pdo->prepare($tripTimes
+          ? 'INSERT INTO trips (id, username, display_name, trip_date, case_name, mode, origin, destination, one_way_km, round_trip, gas_rate, gas_cost, fare_cost, toll_cost, parking_cost, other_cost, total, cost_details, note, depart_time, arrive_time, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)'
+          : 'INSERT INTO trips (id, username, display_name, trip_date, case_name, mode, origin, destination, one_way_km, round_trip, gas_rate, gas_cost, fare_cost, toll_cost, parking_cost, other_cost, total, cost_details, note, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
         foreach ($b['trips'] as $t) {
           if (empty($t['id'])) continue;
           $costDetails = isset($t['cost_details'])
             ? (is_array($t['cost_details']) ? json_encode($t['cost_details'], JSON_UNESCAPED_UNICODE) : $t['cost_details'])
             : null;
-          $it2->execute(array(
+          $row = array(
             $t['id'],
             isset($t['username']) ? $t['username'] : null,
             isset($t['display_name']) ? $t['display_name'] : null,
@@ -2210,7 +2221,9 @@ switch ($action) {
             cbc_hhmm(isset($t['arrive_time']) ? $t['arrive_time'] : ''),
             isset($t['created_at']) ? (int)$t['created_at'] : $ts,
             isset($t['updated_at']) ? (int)$t['updated_at'] : $ts,
-          ));
+          );
+          if (!$tripTimes) array_splice($row, 19, 2); // 時刻の列が無い場合は外して入れる
+          $it2->execute($row);
         }
       }
       // ---- settings（ピン留め・AI/在庫トグル等）----
@@ -2318,6 +2331,7 @@ switch ($action) {
     $dep = cbc_hhmm(isset($d['depart_time']) ? $d['depart_time'] : '');
     $arr = cbc_hhmm(isset($d['arrive_time']) ? $d['arrive_time'] : '');
     if ($dep === null || $arr === null) fail('出発時刻と到着時刻を入力してください');
+    if (!cbc_trip_time_cols_ready($pdo)) fail('データベースに時刻の欄を追加できませんでした。db.php を最新版にしてから、もう一度お試しください。', 500);
     $ts = now_ms();
     $id = trim((string)(isset($d['id']) ? $d['id'] : ''));
     if ($id !== '') {
@@ -2362,7 +2376,7 @@ switch ($action) {
     $mode = isset($d['mode']) ? strtolower(trim((string)$d['mode'])) : '';
     if ($mode === 'train') { $where[] = 'mode = ?'; $args[] = 'train'; }
     else if ($mode === 'car') { $where[] = "(mode = ? OR mode IS NULL OR mode = '')"; $args[] = 'car'; }
-    $sql = 'SELECT id, username, display_name, trip_date, case_name, mode, origin, destination, one_way_km, round_trip, gas_rate, gas_cost, fare_cost, toll_cost, parking_cost, other_cost, total, cost_details, note, depart_time, arrive_time FROM trips';
+    $sql = 'SELECT id, username, display_name, trip_date, case_name, mode, origin, destination, one_way_km, round_trip, gas_rate, gas_cost, fare_cost, toll_cost, parking_cost, other_cost, total, cost_details, note' . (cbc_trip_time_cols_ready($pdo) ? ', depart_time, arrive_time' : '') . ' FROM trips';
     if ($where) $sql .= ' WHERE ' . implode(' AND ', $where);
     $sql .= ' ORDER BY trip_date DESC, created_at DESC';
     $st = $pdo->prepare($sql);

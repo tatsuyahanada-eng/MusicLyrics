@@ -54,6 +54,23 @@ function cbc_backup_set_mode($pdo, $mode) {
   return $mode;
 }
 
+/* ---------- 交通費の「出発時刻・到着時刻」の列 ----------
+   v1.48 で追加した列。通常は db.php の自動更新で作られるが、db.php が古いまま
+   だったり、自動更新が何らかの理由で走らなかったりすると列が無く、一覧・登録・
+   バックアップが失敗していた。ここで「無ければその場で追加」し、db.php の版に
+   左右されないようにする。追加できなかった場合は false（呼び出し側で扱う）。 */
+function cbc_trip_time_cols_ready($pdo) {
+  static $ready = null;
+  if ($ready !== null) return $ready;
+  $has = function ($col) use ($pdo) {
+    try { $pdo->query("SELECT $col FROM trips WHERE 1 = 0"); return true; } catch (Throwable $e) { return false; }
+  };
+  foreach (array('depart_time', 'arrive_time') as $c) {
+    if (!$has($c)) { try { $pdo->exec("ALTER TABLE trips ADD COLUMN $c VARCHAR(5) NULL"); } catch (Throwable $e) {} }
+  }
+  return $ready = ($has('depart_time') && $has('arrive_time'));
+}
+
 /* ---------- 完全バックアップ（手動エクスポート／自動バックアップ 共通） ---------- */
 // 色・文字サイズ・入力欄（本文HTML）・ユーザー権限（パスワードハッシュ含む）・
 // 在庫・交通費・設定を、無加工でそのまま書き出す。
@@ -64,7 +81,9 @@ function cbc_build_backup_array($pdo) {
   $invLogs  = $pdo->query('SELECT id, item_id, action, qty, balance, person, note, created_at FROM inv_logs ORDER BY created_at, id')->fetchAll();
   $trips    = array();
   try {
-    $trips = $pdo->query('SELECT id, username, display_name, trip_date, case_name, mode, origin, destination, one_way_km, round_trip, gas_rate, gas_cost, fare_cost, toll_cost, parking_cost, other_cost, total, cost_details, note, depart_time, arrive_time, created_at, updated_at FROM trips ORDER BY trip_date, created_at')->fetchAll();
+    // 時刻の列が用意できないときも、時刻以外の交通費は必ずバックアップに含める
+    $timeCols = cbc_trip_time_cols_ready($pdo) ? 'depart_time, arrive_time, ' : '';
+    $trips = $pdo->query('SELECT id, username, display_name, trip_date, case_name, mode, origin, destination, one_way_km, round_trip, gas_rate, gas_cost, fare_cost, toll_cost, parking_cost, other_cost, total, cost_details, note, ' . $timeCols . 'created_at, updated_at FROM trips ORDER BY trip_date, created_at')->fetchAll();
   } catch (Throwable $e) { /* trips 未作成でも致命ではない */ }
   $settings = $pdo->query('SELECT k, v FROM app_settings')->fetchAll();
   return array(
