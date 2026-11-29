@@ -1899,6 +1899,15 @@ textarea.tm-ff-input { width: 100%; resize: vertical; min-height: 88px; }
   border: 0; background: transparent; box-shadow: none;
 }
 .tm-trip-dow { flex: 0 0 auto; font-size: 14px; font-weight: 400; color: var(--tm-text); }
+/* 右端のカレンダーアイコン。上に透明な日付入力（type=date）を重ねてあり、
+   押すとブラウザ標準のカレンダーが開く（手入力の欄はそのまま使える）。 */
+.tm-trip-calwrap { position: relative; flex: 0 0 auto; margin-left: auto; width: 30px; height: 30px;
+  display: flex; align-items: center; justify-content: center; border-radius: 4px; font-size: 16px; line-height: 1; }
+.tm-trip-calwrap { color: var(--tm-muted); }
+.tm-trip-calwrap:hover { color: var(--tm-text); background: rgba(63, 224, 224, 0.12); }
+.tm-trip-datepick { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0;
+  opacity: 0; cursor: pointer; border: 0; color-scheme: dark; }
+.tm-trip-datepick::-webkit-calendar-picker-indicator { position: absolute; inset: 0; width: 100%; height: 100%; cursor: pointer; }
 .tm-trip-timerow { display: flex; align-items: center; gap: 8px; }
 .tm-trip-timerow .tm-input { flex: 1 1 0; min-width: 0; }
 .tm-trip-timesep { flex: 0 0 auto; color: var(--tm-muted); }

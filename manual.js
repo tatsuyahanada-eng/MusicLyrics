@@ -3977,6 +3977,29 @@
     c.font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
     inp.style.width = Math.ceil(c.measureText(inp.value || inp.placeholder).width) + 3 + 'px';
   }
+  // カレンダーからの選択。日付欄の右のアイコンに重ねた type=date を使う
+  // （手入力の欄はそのまま。どちらで入れても同じ欄に入り、曜日も切り替わる）。
+  document.querySelectorAll('.tm-trip-datepick').forEach((pk) => {
+    const prefix = pk.dataset.for;
+    const txt = () => $('#' + prefix + 'Date');
+    // 開く直前に、いま入っている日付をカレンダーの初期位置にする
+    const prime = () => {
+      const n = tripNormalizeDate(txt() ? txt().value : '');
+      pk.value = (tripDowOf(n) == null) ? '' : n;
+    };
+    pk.addEventListener('pointerdown', prime);
+    pk.addEventListener('click', (e) => {
+      prime();
+      // パソコンでは透明な入力欄を押しても開かないことがあるため、明示的に開く
+      if (typeof pk.showPicker === 'function') { try { pk.showPicker(); e.preventDefault(); } catch (_) {} }
+    });
+    pk.addEventListener('change', () => {
+      if (!pk.value || !txt()) return;
+      txt().value = pk.value; // YYYY-MM-DD
+      tripSyncDow(prefix);
+      if (prefix === 'trip') tripMsg(''); else teMsg('');
+    });
+  });
   // 一覧・Excel用：「2026-11-29(日)」の形
   function tripDateWithDow(v) {
     const w = tripDowOf(v);

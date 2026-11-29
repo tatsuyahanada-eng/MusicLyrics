@@ -1,10 +1,10 @@
 /* Case By Case — service worker (offline cache, app-shell) */
-// アプリのバージョン番号：1.49（manual.html と揃えること。次回更新時は両方 1.50 などへ）
-const CACHE = 'case-by-case-v1.49';
+// アプリのバージョン番号：1.50（manual.html と揃えること。次回更新時は両方 1.51 などへ）
+const CACHE = 'case-by-case-v1.50';
 const ASSETS = [
   'manual.html',
-  'manual.css?v=1.49',
-  'manual.js?v=1.49',
+  'manual.css?v=1.50',
+  'manual.js?v=1.50',
   'manifest.webmanifest',
   'icon.svg',
   'logo-default.png',
