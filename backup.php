@@ -64,7 +64,7 @@ function cbc_build_backup_array($pdo) {
   $invLogs  = $pdo->query('SELECT id, item_id, action, qty, balance, person, note, created_at FROM inv_logs ORDER BY created_at, id')->fetchAll();
   $trips    = array();
   try {
-    $trips = $pdo->query('SELECT id, username, display_name, trip_date, case_name, mode, origin, destination, one_way_km, round_trip, gas_rate, gas_cost, fare_cost, toll_cost, parking_cost, other_cost, total, cost_details, note, created_at, updated_at FROM trips ORDER BY trip_date, created_at')->fetchAll();
+    $trips = $pdo->query('SELECT id, username, display_name, trip_date, case_name, mode, origin, destination, one_way_km, round_trip, gas_rate, gas_cost, fare_cost, toll_cost, parking_cost, other_cost, total, cost_details, note, depart_time, arrive_time, created_at, updated_at FROM trips ORDER BY trip_date, created_at')->fetchAll();
   } catch (Throwable $e) { /* trips 未作成でも致命ではない */ }
   $settings = $pdo->query('SELECT k, v FROM app_settings')->fetchAll();
   return array(

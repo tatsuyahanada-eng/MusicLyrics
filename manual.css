@@ -1885,6 +1885,15 @@ textarea.tm-ff-input { width: 100%; resize: vertical; min-height: 88px; }
 }
 .tm-trip-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; }
 .tm-trip-grid .tm-trip-wide { grid-column: 1 / -1; }
+/* 日付の右に曜日（土＝青・日＝赤）、時刻は「出発〜到着」を1行に並べる */
+.tm-trip-daterow, .tm-trip-timerow { display: flex; align-items: center; gap: 8px; }
+.tm-trip-daterow .tm-input, .tm-trip-timerow .tm-input { flex: 1 1 0; min-width: 0; }
+.tm-trip-dow { flex: 0 0 auto; min-width: 2.6em; font-size: 14px; color: var(--tm-text); }
+.tm-trip-dow.is-sat { color: #4aa3ff; }
+.tm-trip-dow.is-sun { color: #ff5a6e; }
+.tm-trip-timesep { flex: 0 0 auto; color: var(--tm-muted); }
+.tm-trip-timerow .tm-input { height: 39px; padding: 0 6px 0 8px; color-scheme: dark; } /* 他の入力欄と同じ高さに揃える */
+.tm-trip-timecell { display: block; font-size: 11px; color: var(--tm-muted); margin-top: 2px; white-space: nowrap; }
 /* 車／電車で出し分けるまとまり。display:contents で、中身はそのまま上のグリッドに並ぶ */
 .tm-trip-modeblock { display: contents; }
 .tm-trip-modeblock[hidden] { display: none; }

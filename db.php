@@ -8,7 +8,7 @@
 
 /* スキーマのバージョン。テーブル定義（列の追加など）を変えたら必ず上げる。
    これが変わると、各サーバーで初回アクセス時に一度だけ初期化/マイグレーションが走る。 */
-if (!defined('CBC_SCHEMA_VERSION')) define('CBC_SCHEMA_VERSION', '2026-08-19-append1');
+if (!defined('CBC_SCHEMA_VERSION')) define('CBC_SCHEMA_VERSION', '2026-11-29-triptime1');
 
 // 接続だけを1回試みる（スキーマ初期化はしない）。
 function cbc_connect_once($driver, $opts) {
@@ -225,6 +225,10 @@ function cbc_init_trips($pdo, $driver) {
     }
     if (!in_array('fare_cost', $cols, true)) {
       $pdo->exec("ALTER TABLE trips ADD COLUMN fare_cost $intType NOT NULL DEFAULT 0");
+    }
+    // 出発時刻・到着時刻（HH:MM。未入力は空）
+    foreach (array('depart_time', 'arrive_time') as $tc) {
+      if (!in_array($tc, $cols, true)) $pdo->exec("ALTER TABLE trips ADD COLUMN $tc VARCHAR(5) NULL");
     }
   } catch (Throwable $e) { /* 追加できなくても致命ではない */ }
 }

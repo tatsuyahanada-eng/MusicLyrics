@@ -13,13 +13,13 @@
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icon-192.png">
   <!-- ============================================================
-       アプリのバージョン番号：1.47
+       アプリのバージョン番号：1.48
        アップデートのたびに、ここ2箇所（?v=…）と sw.js の3箇所
        （CACHE と ASSETS内の2つの ?v=…）を、すべて同じ番号に
-       揃えて書き換えてください（次回は例：1.48）。
-       画面下フッターの版番号（v1.47）は、ここから自動で表示されます。
+       揃えて書き換えてください（次回は例：1.49）。
+       画面下フッターの版番号（v1.48）は、ここから自動で表示されます。
        ============================================================ -->
-  <link rel="stylesheet" href="manual.css?v=1.47">
+  <link rel="stylesheet" href="manual.css?v=1.48">
 </head>
 <body class="tm-body">
 
@@ -223,16 +223,24 @@
       </div>
       <div class="tm-trip-grid">
         <label class="tm-field"><span class="tm-field-label">日付（手入力可・例 2026-08-01）</span>
-          <input id="teDate" class="tm-input" type="text" inputmode="numeric" maxlength="10" autocomplete="off" placeholder="YYYY-MM-DD"></label>
+          <span class="tm-trip-daterow"><input id="teDate" class="tm-input" type="text" inputmode="numeric" maxlength="10" autocomplete="off" placeholder="YYYY-MM-DD"><b id="teDow" class="tm-trip-dow"></b></span></label>
         <label class="tm-field"><span class="tm-field-label">店舗名</span>
           <input id="teCase" class="tm-input" type="text" maxlength="255"></label>
 
-        <div class="tm-field tm-trip-wide">
+        <div class="tm-field">
           <span class="tm-field-label">移動手段</span>
           <div class="tm-trip-modes" id="teModes">
             <label class="tm-trip-mode"><input type="radio" name="teMode" value="car" checked><span>車</span></label>
             <label class="tm-trip-mode"><input type="radio" name="teMode" value="train"><span>電車</span></label>
           </div>
+        </div>
+        <div class="tm-field">
+          <span class="tm-field-label">出発・到着時刻（任意）</span>
+          <span class="tm-trip-timerow">
+            <input id="teDepart" class="tm-input" type="time" aria-label="出発時刻">
+            <span class="tm-trip-timesep">〜</span>
+            <input id="teArrive" class="tm-input" type="time" aria-label="到着時刻">
+          </span>
         </div>
 
         <div class="tm-trip-modeblock" id="teCarFields">
@@ -404,17 +412,26 @@
           </div>
           <div class="tm-trip-grid">
             <label class="tm-field"><span class="tm-field-label">日付（手入力可・例 2026-08-01）</span>
-              <input id="tripDate" class="tm-input" type="text" inputmode="numeric" maxlength="10"
-                autocomplete="off" placeholder="YYYY-MM-DD"></label>
+              <span class="tm-trip-daterow"><input id="tripDate" class="tm-input" type="text" inputmode="numeric" maxlength="10"
+                autocomplete="off" placeholder="YYYY-MM-DD"><b id="tripDow" class="tm-trip-dow"></b></span></label>
             <label class="tm-field"><span class="tm-field-label">店舗名</span>
               <input id="tripCase" class="tm-input" type="text" maxlength="255" placeholder="例：〇〇店"></label>
 
-            <div class="tm-field tm-trip-wide">
+            <div class="tm-field">
               <span class="tm-field-label">移動手段</span>
               <div class="tm-trip-modes" id="tripModes">
                 <label class="tm-trip-mode"><input type="radio" name="tripMode" value="car" checked><span>車</span></label>
                 <label class="tm-trip-mode"><input type="radio" name="tripMode" value="train"><span>電車</span></label>
               </div>
+            </div>
+            <!-- 出発・到着時刻は移動手段の横に置き、行を増やさない -->
+            <div class="tm-field">
+              <span class="tm-field-label">出発・到着時刻（任意）</span>
+              <span class="tm-trip-timerow">
+                <input id="tripDepart" class="tm-input" type="time" aria-label="出発時刻">
+                <span class="tm-trip-timesep">〜</span>
+                <input id="tripArrive" class="tm-input" type="time" aria-label="到着時刻">
+              </span>
             </div>
 
             <!-- 車のときの入力 -->
@@ -1603,7 +1620,7 @@
   </dialog>
 
   <script src="vendor/xlsx.full.min.js"></script>
-  <!-- バージョン番号：1.47（次回更新時はここも忘れずに） -->
-  <script src="manual.js?v=1.47"></script>
+  <!-- バージョン番号：1.48（次回更新時はここも忘れずに） -->
+  <script src="manual.js?v=1.48"></script>
 </body>
 </html>

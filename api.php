@@ -1013,6 +1013,15 @@ function cbc_trip_access($pdo, $isAdmin, $username) {
   foreach (cbc_user_allowed($pdo, $username) as $a) { if (isset($set[$a])) return true; }
   return false;
 }
+// 時刻（HH:MM）を正規化する。「9:5」「0930」なども受け付け、不正・空は null。
+function cbc_hhmm($v) {
+  $v = trim((string)$v);
+  if ($v === '') return null;
+  if (!preg_match('/^(\d{1,2})\s*[:：時]?\s*(\d{1,2})?/u', $v, $m)) return null;
+  $h = (int)$m[1]; $mi = isset($m[2]) && $m[2] !== '' ? (int)$m[2] : 0;
+  if ($h > 23 || $mi > 59) return null;
+  return sprintf('%02d:%02d', $h, $mi);
+}
 // require_login に加えて、交通費精算の利用権限も確認する（無ければ403）
 function require_trip_access($pdo) {
   $s = require_login($pdo);
@@ -2171,7 +2180,7 @@ switch ($action) {
       // ---- trips（交通費）----
       if (isset($b['trips']) && is_array($b['trips'])) {
         $pdo->exec('DELETE FROM trips');
-        $it2 = $pdo->prepare('INSERT INTO trips (id, username, display_name, trip_date, case_name, mode, origin, destination, one_way_km, round_trip, gas_rate, gas_cost, fare_cost, toll_cost, parking_cost, other_cost, total, cost_details, note, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
+        $it2 = $pdo->prepare('INSERT INTO trips (id, username, display_name, trip_date, case_name, mode, origin, destination, one_way_km, round_trip, gas_rate, gas_cost, fare_cost, toll_cost, parking_cost, other_cost, total, cost_details, note, depart_time, arrive_time, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
         foreach ($b['trips'] as $t) {
           if (empty($t['id'])) continue;
           $costDetails = isset($t['cost_details'])
@@ -2197,6 +2206,8 @@ switch ($action) {
             isset($t['total']) ? (int)$t['total'] : 0,
             $costDetails,
             isset($t['note']) ? $t['note'] : null,
+            cbc_hhmm(isset($t['depart_time']) ? $t['depart_time'] : ''),
+            cbc_hhmm(isset($t['arrive_time']) ? $t['arrive_time'] : ''),
             isset($t['created_at']) ? (int)$t['created_at'] : $ts,
             isset($t['updated_at']) ? (int)$t['updated_at'] : $ts,
           ));
@@ -2301,6 +2312,8 @@ switch ($action) {
     $origin   = mb_substr(trim((string)(isset($d['origin']) ? $d['origin'] : '')), 0, 255);
     $dest     = mb_substr(trim((string)(isset($d['destination']) ? $d['destination'] : '')), 0, 1000);
     $note     = mb_substr(trim((string)(isset($d['note']) ? $d['note'] : '')), 0, 500);
+    $dep = cbc_hhmm(isset($d['depart_time']) ? $d['depart_time'] : '');
+    $arr = cbc_hhmm(isset($d['arrive_time']) ? $d['arrive_time'] : '');
     $ts = now_ms();
     $id = trim((string)(isset($d['id']) ? $d['id'] : ''));
     if ($id !== '') {
@@ -2310,12 +2323,12 @@ switch ($action) {
       $owner = $q->fetchColumn();
       if ($owner === false) fail('対象の記録が見つかりません', 404);
       if (!$s['is_admin'] && $owner !== $s['username']) fail('他のユーザーの記録は編集できません', 403);
-      $pdo->prepare('UPDATE trips SET trip_date=?, case_name=?, mode=?, origin=?, destination=?, one_way_km=?, round_trip=?, gas_rate=?, gas_cost=?, fare_cost=?, toll_cost=?, parking_cost=?, other_cost=?, total=?, cost_details=?, note=?, updated_at=? WHERE id=?')
-        ->execute(array($date, $caseName, $mode, $origin, $dest, $oneWay, $round, $rate, $gas, $fare, $toll, $park, $other, $total, $detailsJson, $note, $ts, $id));
+      $pdo->prepare('UPDATE trips SET trip_date=?, case_name=?, mode=?, origin=?, destination=?, one_way_km=?, round_trip=?, gas_rate=?, gas_cost=?, fare_cost=?, toll_cost=?, parking_cost=?, other_cost=?, total=?, cost_details=?, note=?, depart_time=?, arrive_time=?, updated_at=? WHERE id=?')
+        ->execute(array($date, $caseName, $mode, $origin, $dest, $oneWay, $round, $rate, $gas, $fare, $toll, $park, $other, $total, $detailsJson, $note, $dep, $arr, $ts, $id));
     } else {
       $id = 't' . bin2hex(random_bytes(9));
-      $pdo->prepare('INSERT INTO trips (id, username, display_name, trip_date, case_name, mode, origin, destination, one_way_km, round_trip, gas_rate, gas_cost, fare_cost, toll_cost, parking_cost, other_cost, total, cost_details, note, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
-        ->execute(array($id, $s['username'], cbc_display_name($pdo, $s['username']), $date, $caseName, $mode, $origin, $dest, $oneWay, $round, $rate, $gas, $fare, $toll, $park, $other, $total, $detailsJson, $note, $ts, $ts));
+      $pdo->prepare('INSERT INTO trips (id, username, display_name, trip_date, case_name, mode, origin, destination, one_way_km, round_trip, gas_rate, gas_cost, fare_cost, toll_cost, parking_cost, other_cost, total, cost_details, note, depart_time, arrive_time, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+        ->execute(array($id, $s['username'], cbc_display_name($pdo, $s['username']), $date, $caseName, $mode, $origin, $dest, $oneWay, $round, $rate, $gas, $fare, $toll, $park, $other, $total, $detailsJson, $note, $dep, $arr, $ts, $ts));
     }
     ok(array('id' => $id, 'gas_cost' => $gas, 'total' => $total));
   }
@@ -2345,7 +2358,7 @@ switch ($action) {
     $mode = isset($d['mode']) ? strtolower(trim((string)$d['mode'])) : '';
     if ($mode === 'train') { $where[] = 'mode = ?'; $args[] = 'train'; }
     else if ($mode === 'car') { $where[] = "(mode = ? OR mode IS NULL OR mode = '')"; $args[] = 'car'; }
-    $sql = 'SELECT id, username, display_name, trip_date, case_name, mode, origin, destination, one_way_km, round_trip, gas_rate, gas_cost, fare_cost, toll_cost, parking_cost, other_cost, total, cost_details, note FROM trips';
+    $sql = 'SELECT id, username, display_name, trip_date, case_name, mode, origin, destination, one_way_km, round_trip, gas_rate, gas_cost, fare_cost, toll_cost, parking_cost, other_cost, total, cost_details, note, depart_time, arrive_time FROM trips';
     if ($where) $sql .= ' WHERE ' . implode(' AND ', $where);
     $sql .= ' ORDER BY trip_date DESC, created_at DESC';
     $st = $pdo->prepare($sql);
@@ -2365,6 +2378,8 @@ switch ($action) {
         'other_cost' => (int)$r['other_cost'],
         'cost_details' => (isset($r['cost_details']) && $r['cost_details'] !== '') ? json_decode($r['cost_details'], true) : null,
         'total' => (int)$r['total'], 'note' => $r['note'],
+        'depart_time' => isset($r['depart_time']) ? (string)$r['depart_time'] : '',
+        'arrive_time' => isset($r['arrive_time']) ? (string)$r['arrive_time'] : '',
       );
       $sum += (int)$r['total'];
     }

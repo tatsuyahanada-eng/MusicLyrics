@@ -3955,6 +3955,33 @@
     if (!m) return v; // 変換できないものはそのまま（保存時にサーバーが当日補正）
     return m[1] + '-' + String(m[2]).padStart(2, '0') + '-' + String(m[3]).padStart(2, '0');
   }
+  // 日付（YYYY-MM-DD 等）から曜日を求める。読めない日付は null。
+  const TRIP_DOW = ['日', '月', '火', '水', '木', '金', '土'];
+  function tripDowOf(v) {
+    const m = tripNormalizeDate(v).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!m) return null;
+    const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+    if (d.getMonth() !== Number(m[2]) - 1) return null; // 2/30 など存在しない日付
+    return d.getDay();
+  }
+  // 日付欄の右の曜日表示を更新する（土は青・日は赤）
+  function tripSyncDow(prefix) {
+    const b = $('#' + prefix + 'Dow'); if (!b) return;
+    const w = tripDowOf(tstr(prefix + 'Date'));
+    b.textContent = (w == null) ? '' : '(' + TRIP_DOW[w] + ')';
+    b.classList.toggle('is-sat', w === 6);
+    b.classList.toggle('is-sun', w === 0);
+  }
+  // 一覧・Excel用：「2026-11-29(日)」の形
+  function tripDateWithDow(v) {
+    const w = tripDowOf(v);
+    return (v || '') + (w == null ? '' : '(' + TRIP_DOW[w] + ')');
+  }
+  // 一覧用：「09:00〜17:30」（片方だけなら片方だけ）
+  function tripTimeRange(r) {
+    const a = r.depart_time || '', b = r.arrive_time || '';
+    return (a || b) ? (a + '〜' + b) : '';
+  }
   const TRIP_MAX_DEST = 5;
   // 目的地の入力欄は、登録フォーム（#tripDests）と編集ポップアップ（#teDests）の両方で使う。
   function tripDestBox(box) { return box || $('#tripDests'); }
@@ -3998,7 +4025,8 @@
   function tripResetForm() {
     tripEditingId = '';
     if ($('#tripDate')) $('#tripDate').value = todayISO();
-    ['tripCase', 'tripStart', 'tripStartSt', 'tripNote'].forEach((id) => { if ($('#' + id)) $('#' + id).value = ''; });
+    tripSyncDow('trip');
+    ['tripCase', 'tripStart', 'tripStartSt', 'tripNote', 'tripDepart', 'tripArrive'].forEach((id) => { if ($('#' + id)) $('#' + id).value = ''; });
     tripModeSet('trip', 'car'); // 既定は車
     tripSetDests(['']);
     tripSetDests([''], $('#tripStations'));
@@ -4185,6 +4213,8 @@
       parking_items: train ? [] : costGetRows('trip', COST_PARK),
       other_items: costGetRows('trip', COST_OTHER),
       note: tstr('tripNote'),
+      depart_time: tstr('tripDepart'),
+      arrive_time: tstr('tripArrive'),
     };
     try {
       await apiCall('trip_save', { method: 'POST', body });
@@ -4223,6 +4253,9 @@
     const train = (rec.mode === 'train');
     const places = String(rec.destination || '').split('\n').filter((x) => x);
     if ($('#teDate')) $('#teDate').value = rec.trip_date || '';
+    tripSyncDow('te');
+    if ($('#teDepart')) $('#teDepart').value = rec.depart_time || '';
+    if ($('#teArrive')) $('#teArrive').value = rec.arrive_time || '';
     if ($('#teCase')) $('#teCase').value = rec.case_name || '';
     tripModeSet('te', train ? 'train' : 'car');
     if ($('#teStart')) $('#teStart').value = train ? '' : (rec.origin || '');
@@ -4267,6 +4300,8 @@
       parking_items: train ? [] : costGetRows('te', COST_PARK),
       other_items: costGetRows('te', COST_OTHER),
       note: tstr('teNote'),
+      depart_time: tstr('teDepart'),
+      arrive_time: tstr('teArrive'),
     };
     try {
       await apiCall('trip_save', { method: 'POST', body });
@@ -4338,7 +4373,8 @@
       const n = tripNormalizeDate(v); dt.value = n;
       const okFmt = /^\d{4}-\d{2}-\d{2}$/.test(n);
       teMsg(okFmt ? '' : '日付は「2026-08-01」の形式で入力してください', !okFmt);
-    }); }
+      tripSyncDow('te');
+    }); dt.addEventListener('input', () => tripSyncDow('te')); }
   }
   function tripRoute(r) {
     const dests = String(r.destination || '').split('\n').filter((x) => x);
@@ -4399,7 +4435,7 @@
       const km = Number(r.one_way_km) || 0;
       const eff = km * (r.round_trip ? 2 : 1);
       return `<tr>
-        <td><button class="tm-trip-datebtn" data-tedit="${esc(r.id)}" type="button" title="クリックで編集">${esc(r.trip_date || '')}</button></td>
+        <td><button class="tm-trip-datebtn" data-tedit="${esc(r.id)}" type="button" title="クリックで編集">${esc(tripDateWithDow(r.trip_date))}</button>${tripTimeRange(r) ? `<span class="tm-trip-timecell">${esc(tripTimeRange(r))}</span>` : ''}</td>
         ${isAdmin ? `<td>${esc(r.display_name || r.username || '')}</td>` : ''}
         <td><span class="tm-trip-kind ${train ? 'is-train' : 'is-car'}">${train ? '電車' : '車'}</span></td>
         <td>${esc(r.case_name || '')}</td>
@@ -4449,7 +4485,7 @@
       if (lines.length === 1 && !lines[0].note) return '';
       return lines.map((l) => (Number(l.amount) || 0).toLocaleString() + (l.note ? `(${l.note})` : '')).join(' + ');
     };
-    const head = ['日付'].concat(isAdmin ? ['登録者'] : []).concat(['区分', '店舗名', '出発地点・出発駅', '目的地・到着駅', '片道km', '往復', 'ガソリン単価', '対象km', 'ガソリン代', '運賃', '運賃の内訳', '高速代', '高速代の内訳', '駐車場代', '駐車場代の内訳', 'その他', 'その他の内訳', '合計', 'メモ']);
+    const head = ['日付', '曜日', '出発時刻', '到着時刻'].concat(isAdmin ? ['登録者'] : []).concat(['区分', '店舗名', '出発地点・出発駅', '目的地・到着駅', '片道km', '往復', 'ガソリン単価', '対象km', 'ガソリン代', '運賃', '運賃の内訳', '高速代', '高速代の内訳', '駐車場代', '駐車場代の内訳', 'その他', 'その他の内訳', '合計', 'メモ']);
     const aoa = [head];
     let sum = 0;
     const s = { km: 0, gas: 0, fare: 0, toll: 0, park: 0, other: 0 };
@@ -4457,7 +4493,9 @@
       const train = (r.mode === 'train');
       const km = Number(r.one_way_km) || 0;
       const eff = km * (r.round_trip ? 2 : 1);
-      const row = [r.trip_date || ''].concat(isAdmin ? [r.display_name || r.username || ''] : [])
+      const dw = tripDowOf(r.trip_date);
+      const row = [r.trip_date || '', dw == null ? '' : TRIP_DOW[dw], r.depart_time || '', r.arrive_time || '']
+        .concat(isAdmin ? [r.display_name || r.username || ''] : [])
         .concat([train ? '電車' : '車', r.case_name || '', r.origin || '', tripRoute(r),
           train ? '' : km, train ? '' : (r.round_trip ? '往復' : '片道'),
           train ? '' : (Number(r.gas_rate) || 0), train ? '' : eff, train ? '' : (Number(r.gas_cost) || 0),
@@ -4474,9 +4512,9 @@
     });
     aoa.push([]);
     // 合計行：対象km・ガソリン代・運賃・高速代・駐車場代・その他・合計を集計
-    // 列並び: [日付(+登録者)] 区分/店舗名/出発地点/目的地/片道km/往復/ガソリン単価/対象km/ガソリン代/
+    // 列並び: [日付・曜日・出発時刻・到着時刻(+登録者)] 区分/店舗名/出発地点/目的地/片道km/往復/ガソリン単価/対象km/ガソリン代/
     //         運賃/内訳・高速代/内訳・駐車場代/内訳・その他/内訳・合計・メモ
-    const totalRow = (isAdmin ? ['合計', ''] : ['合計'])
+    const totalRow = ['合計', '', '', ''].concat(isAdmin ? [''] : []) // 日付・曜日・出発・到着（・登録者）
       .concat(['', '', '', '', '', '', '',           // 区分・店舗名・出発地点・目的地・片道km・往復・ガソリン単価
         Math.round(s.km * 10) / 10, s.gas,           // 対象km・ガソリン代
         s.fare, '', s.toll, '', s.park, '', s.other, '', // 運賃/内訳・高速代/内訳・駐車場代/内訳・その他/内訳
@@ -4525,7 +4563,8 @@
     const n = tripNormalizeDate(v);
     dt.value = n;
     tripMsg(/^\d{4}-\d{2}-\d{2}$/.test(n) ? '' : '日付は「2026-08-01」の形式で入力してください', !/^\d{4}-\d{2}-\d{2}$/.test(n));
-  }); }
+    tripSyncDow('trip');
+  }); dt.addEventListener('input', () => tripSyncDow('trip')); }
   ['tripKm', 'tripRate'].forEach((id) => { const el = $('#' + id); if (el) el.addEventListener('input', tripRecalc); });
   costWire('trip', tripRecalc);
   { const r = $('#tripRound'); if (r) r.addEventListener('change', tripRecalc); }
