@@ -3997,9 +3997,36 @@
       if (!pk.value || !txt()) return;
       txt().value = pk.value; // YYYY-MM-DD
       tripSyncDow(prefix);
+      { const bx = tripReqBox(prefix, 'Date'); if (bx) bx.classList.remove('is-missing'); }
       if (prefix === 'trip') tripMsg(''); else teMsg('');
     });
   });
+  // 日付・出発時刻・到着時刻は必須。抜けている欄（日付は正しい日付でないもの）を
+  // 赤枠にし、最初の1つへカーソルを移して、抜けている項目名の一覧を返す。
+  const TRIP_REQUIRED = [['Date', '日付'], ['Depart', '出発時刻'], ['Arrive', '到着時刻']];
+  function tripReqBox(prefix, key) {
+    const el = $('#' + prefix + key);
+    return el && key === 'Date' ? el.closest('.tm-trip-daterow') : el;
+  }
+  function tripReqFilled(prefix, key) {
+    // type=time は「09:--」のような書きかけだと空になるので、そのまま未入力扱いになる
+    return key === 'Date' ? tripDowOf(tstr(prefix + 'Date')) != null : !!tstr(prefix + key);
+  }
+  function tripRequiredMissing(prefix) {
+    const miss = TRIP_REQUIRED.filter(([k]) => !tripReqFilled(prefix, k));
+    TRIP_REQUIRED.forEach(([k]) => { const bx = tripReqBox(prefix, k); if (bx) bx.classList.toggle('is-missing', miss.some((m) => m[0] === k)); });
+    if (miss.length) { const f = $('#' + prefix + miss[0][0]); if (f) { try { f.focus(); } catch (_) {} } }
+    return miss.map((m) => m[1]);
+  }
+  function tripClearMissing(prefix) {
+    TRIP_REQUIRED.forEach(([k]) => { const bx = tripReqBox(prefix, k); if (bx) bx.classList.remove('is-missing'); });
+  }
+  // 入力したら、その欄の赤枠はすぐ消す
+  ['trip', 'te'].forEach((prefix) => TRIP_REQUIRED.forEach(([k]) => {
+    const el = $('#' + prefix + k); if (!el) return;
+    const upd = () => { if (tripReqFilled(prefix, k)) { const bx = tripReqBox(prefix, k); if (bx) bx.classList.remove('is-missing'); } };
+    el.addEventListener('input', upd); el.addEventListener('change', upd);
+  }));
   // 一覧・Excel用：「2026-11-29(日)」の形
   function tripDateWithDow(v) {
     const w = tripDowOf(v);
@@ -4054,6 +4081,7 @@
     tripEditingId = '';
     if ($('#tripDate')) $('#tripDate').value = todayISO();
     tripSyncDow('trip');
+    tripClearMissing('trip');
     ['tripCase', 'tripStart', 'tripStartSt', 'tripNote', 'tripDepart', 'tripArrive'].forEach((id) => { if ($('#' + id)) $('#' + id).value = ''; });
     tripModeSet('trip', 'car'); // 既定は車
     tripSetDests(['']);
@@ -4221,6 +4249,8 @@
   }
   async function tripSave() {
     if (!serverMode()) { tripMsg('登録はサーバー接続時のみ可能です', true); return; }
+    { const miss = tripRequiredMissing('trip');
+      if (miss.length) { tripMsg('必須項目が入力されていません：' + miss.join('・'), true); return; } }
     const train = tripModeGet('trip') === 'train';
     const dests = train ? tripGetDests($('#tripStations')) : tripGetDests();
     if (!tstr('tripCase').trim() && !dests.length) {
@@ -4284,6 +4314,7 @@
     tripSyncDow('te');
     if ($('#teDepart')) $('#teDepart').value = rec.depart_time || '';
     if ($('#teArrive')) $('#teArrive').value = rec.arrive_time || '';
+    tripClearMissing('te');
     if ($('#teCase')) $('#teCase').value = rec.case_name || '';
     tripModeSet('te', train ? 'train' : 'car');
     if ($('#teStart')) $('#teStart').value = train ? '' : (rec.origin || '');
@@ -4308,6 +4339,8 @@
   }
   async function teSave() {
     if (!serverMode()) { teMsg('更新はサーバー接続時のみ可能です', true); return; }
+    { const miss = tripRequiredMissing('te');
+      if (miss.length) { teMsg('必須項目が入力されていません：' + miss.join('・'), true); return; } }
     const train = tripModeGet('te') === 'train';
     const dests = train ? tripGetDests(teStationBox()) : tripGetDests(teDestBox());
     if (!tstr('teCase').trim() && !dests.length) {

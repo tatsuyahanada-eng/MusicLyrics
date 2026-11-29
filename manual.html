@@ -13,13 +13,13 @@
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icon-192.png">
   <!-- ============================================================
-       アプリのバージョン番号：1.50
+       アプリのバージョン番号：1.51
        アップデートのたびに、ここ2箇所（?v=…）と sw.js の3箇所
        （CACHE と ASSETS内の2つの ?v=…）を、すべて同じ番号に
-       揃えて書き換えてください（次回は例：1.51）。
-       画面下フッターの版番号（v1.50）は、ここから自動で表示されます。
+       揃えて書き換えてください（次回は例：1.52）。
+       画面下フッターの版番号（v1.51）は、ここから自動で表示されます。
        ============================================================ -->
-  <link rel="stylesheet" href="manual.css?v=1.50">
+  <link rel="stylesheet" href="manual.css?v=1.51">
 </head>
 <body class="tm-body">
 
@@ -222,7 +222,7 @@
         <button type="button" id="teCancelBtn" class="tm-btn tm-btn-outline tm-search-closebtn">閉じる</button>
       </div>
       <div class="tm-trip-grid">
-        <label class="tm-field"><span class="tm-field-label">日付（手入力・カレンダーどちらでも可）</span>
+        <label class="tm-field"><span class="tm-field-label">日付 <span class="tm-req">必須</span>（手入力・カレンダーどちらでも可）</span>
           <span class="tm-trip-daterow"><input id="teDate" class="tm-input" type="text" inputmode="numeric" maxlength="10" autocomplete="off" placeholder="YYYY-MM-DD"><b id="teDow" class="tm-trip-dow"></b><span class="tm-trip-calwrap" title="カレンダーから選ぶ"><svg class="tm-trip-calico" aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3.5" y="5" width="17" height="15.5" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg><input type="date" id="teDatePick" class="tm-trip-datepick" data-for="te" tabindex="-1" aria-label="カレンダーから日付を選ぶ"></span></span></label>
         <label class="tm-field"><span class="tm-field-label">店舗名</span>
           <input id="teCase" class="tm-input" type="text" maxlength="255"></label>
@@ -235,7 +235,7 @@
           </div>
         </div>
         <div class="tm-field">
-          <span class="tm-field-label">出発・到着時刻（任意）</span>
+          <span class="tm-field-label">出発・到着時刻 <span class="tm-req">必須</span></span>
           <span class="tm-trip-timerow">
             <input id="teDepart" class="tm-input" type="time" aria-label="出発時刻">
             <span class="tm-trip-timesep">〜</span>
@@ -411,7 +411,7 @@
             <button id="tripHistoryBtn" class="tm-btn tm-trip-accentbtn" type="button">&#128203; 交通費履歴検索</button>
           </div>
           <div class="tm-trip-grid">
-            <label class="tm-field"><span class="tm-field-label">日付（手入力・カレンダーどちらでも可）</span>
+            <label class="tm-field"><span class="tm-field-label">日付 <span class="tm-req">必須</span>（手入力・カレンダーどちらでも可）</span>
               <span class="tm-trip-daterow"><input id="tripDate" class="tm-input" type="text" inputmode="numeric" maxlength="10"
                 autocomplete="off" placeholder="YYYY-MM-DD"><b id="tripDow" class="tm-trip-dow"></b><span class="tm-trip-calwrap" title="カレンダーから選ぶ"><svg class="tm-trip-calico" aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3.5" y="5" width="17" height="15.5" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg><input type="date" id="tripDatePick" class="tm-trip-datepick" data-for="trip" tabindex="-1" aria-label="カレンダーから日付を選ぶ"></span></span></label>
             <label class="tm-field"><span class="tm-field-label">店舗名</span>
@@ -424,9 +424,9 @@
                 <label class="tm-trip-mode"><input type="radio" name="tripMode" value="train"><span>電車</span></label>
               </div>
             </div>
-            <!-- 出発・到着時刻は移動手段の横に置き、行を増やさない -->
+            <!-- 出発・到着時刻（必須）は移動手段の横に置き、行を増やさない -->
             <div class="tm-field">
-              <span class="tm-field-label">出発・到着時刻（任意）</span>
+              <span class="tm-field-label">出発・到着時刻 <span class="tm-req">必須</span></span>
               <span class="tm-trip-timerow">
                 <input id="tripDepart" class="tm-input" type="time" aria-label="出発時刻">
                 <span class="tm-trip-timesep">〜</span>
@@ -1620,7 +1620,7 @@
   </dialog>
 
   <script src="vendor/xlsx.full.min.js"></script>
-  <!-- バージョン番号：1.50（次回更新時はここも忘れずに） -->
-  <script src="manual.js?v=1.50"></script>
+  <!-- バージョン番号：1.51（次回更新時はここも忘れずに） -->
+  <script src="manual.js?v=1.51"></script>
 </body>
 </html>

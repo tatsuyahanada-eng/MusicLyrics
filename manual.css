@@ -1909,6 +1909,9 @@ textarea.tm-ff-input { width: 100%; resize: vertical; min-height: 88px; }
   opacity: 0; cursor: pointer; border: 0; color-scheme: dark; }
 .tm-trip-datepick::-webkit-calendar-picker-indicator { position: absolute; inset: 0; width: 100%; height: 100%; cursor: pointer; }
 .tm-trip-timerow { display: flex; align-items: center; gap: 8px; }
+/* 必須項目の入力漏れ（登録しようとしたときに赤枠で示す。入力すると消える） */
+.tm-trip-daterow.is-missing, .tm-trip-timerow .tm-input.is-missing {
+  border-color: var(--tm-danger); box-shadow: 0 0 0 2px rgba(255, 90, 110, 0.22); }
 .tm-trip-timerow .tm-input { flex: 1 1 0; min-width: 0; }
 .tm-trip-timesep { flex: 0 0 auto; color: var(--tm-muted); }
 .tm-trip-timerow .tm-input { height: 39px; padding: 0 6px 0 8px; color-scheme: dark; } /* 他の入力欄と同じ高さに揃える */

@@ -2304,8 +2304,11 @@ switch ($action) {
     // 金額（ガソリン代・合計）はサーバー側で計算して確定する。
     $s = require_trip_access($pdo);
     $d = body_json();
+    // 日付・出発時刻・到着時刻は必須（画面側でも確認しているが、サーバーでも必ず確認する）
     $date = trim((string)(isset($d['trip_date']) ? $d['trip_date'] : ''));
-    if ($date === '' || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)) $date = date('Y-m-d');
+    if (!preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $date, $dm) || !checkdate((int)$dm[2], (int)$dm[3], (int)$dm[1])) {
+      fail('日付を正しく入力してください（例：2026-08-01）');
+    }
     list($mode, $oneWay, $round, $rate, $gas, $fare, $toll, $park, $other, $total, $details) = cbc_trip_costs($d);
     $detailsJson = json_encode($details, JSON_UNESCAPED_UNICODE);
     $caseName = mb_substr(trim((string)(isset($d['case_name']) ? $d['case_name'] : '')), 0, 255);
@@ -2314,6 +2317,7 @@ switch ($action) {
     $note     = mb_substr(trim((string)(isset($d['note']) ? $d['note'] : '')), 0, 500);
     $dep = cbc_hhmm(isset($d['depart_time']) ? $d['depart_time'] : '');
     $arr = cbc_hhmm(isset($d['arrive_time']) ? $d['arrive_time'] : '');
+    if ($dep === null || $arr === null) fail('出発時刻と到着時刻を入力してください');
     $ts = now_ms();
     $id = trim((string)(isset($d['id']) ? $d['id'] : ''));
     if ($id !== '') {
