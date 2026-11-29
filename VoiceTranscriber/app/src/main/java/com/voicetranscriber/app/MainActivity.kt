@@ -267,6 +267,7 @@ private fun AppRoot() {
                 innerPadding = innerPadding,
                 kind = settingsKind,
                 onKindChange = { settingsKind = it },
+                snackbarHostState = snackbarHostState,
             )
         }
     }
@@ -876,7 +877,7 @@ private fun copyToClipboard(context: Context, text: String) {
     clipboard.setPrimaryClip(ClipData.newPlainText("文字起こし", text))
 }
 
-private fun writeTextToUri(context: Context, uri: Uri, text: String): Boolean = try {
+internal fun writeTextToUri(context: Context, uri: Uri, text: String): Boolean = try {
     context.contentResolver.openOutputStream(uri)?.use { out ->
         OutputStreamWriter(out, Charsets.UTF_8).use { it.write(text) }
     }

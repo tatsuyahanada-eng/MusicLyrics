@@ -1,5 +1,9 @@
 package com.voicetranscriber.app
 
+import android.content.Context
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -33,7 +37,10 @@ import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material.icons.filled.Save
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
@@ -42,13 +49,16 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -58,6 +68,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.TextRange
@@ -72,6 +83,7 @@ import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
 
 /** 並び替えの計算に使う、定型文1行の高さ。 */
 private val RowHeight = 62.dp
@@ -89,8 +101,11 @@ fun TemplateSettingsPane(
     innerPadding: PaddingValues,
     kind: TemplateKind,
     onKindChange: (TemplateKind) -> Unit,
+    snackbarHostState: SnackbarHostState,
     viewModel: TemplateViewModel = viewModel(),
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val store by viewModel.store.collectAsStateWithLifecycle()
     val categories = store.categoriesOf(kind)
     val isMail = kind == TemplateKind.MAIL
@@ -100,6 +115,31 @@ fun TemplateSettingsPane(
     var deleteCategoryTarget by remember { mutableStateOf<TemplateCategory?>(null) }
     var deleteTemplateTarget by remember { mutableStateOf<Pair<String, Template>?>(null) }
     var renameCategoryTarget by remember { mutableStateOf<TemplateCategory?>(null) }
+    // 復元前の確認待ち：読み込んだバックアップ本文を保持しておく
+    var pendingRestore by remember { mutableStateOf<String?>(null) }
+
+    val backupLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri: Uri? ->
+        if (uri != null) {
+            val ok = writeTextToUri(context, uri, viewModel.exportBackup())
+            scope.launch {
+                snackbarHostState.showSnackbar(if (ok) "バックアップを保存しました" else "保存に失敗しました")
+            }
+        }
+    }
+    val restoreLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.GetContent(),
+    ) { uri: Uri? ->
+        if (uri != null) {
+            val text = readTextFromUri(context, uri)
+            if (text != null) {
+                pendingRestore = text
+            } else {
+                scope.launch { snackbarHostState.showSnackbar("ファイルを読み込めませんでした") }
+            }
+        }
+    }
 
     // 長押しドラッグによる並び替えの状態
     var draggingId by remember { mutableStateOf<String?>(null) }
@@ -148,6 +188,55 @@ fun TemplateSettingsPane(
 
         KindSwitcher(kind = kind, onKindChange = onKindChange)
         Spacer(Modifier.height(16.dp))
+
+        // ----- バックアップ・復元（コピー用・メール用まとめて1ファイル） -----
+        SectionLabel("バックアップ・復元")
+        Spacer(Modifier.height(6.dp))
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
+            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        ) {
+            Column(modifier = Modifier.padding(14.dp)) {
+                Text(
+                    "コピー用・メール用のフォルダや定型文、共通項目、金額プリセットを" +
+                        "まとめて1つのファイルに保存したり、保存したファイルから復元したりできます。",
+                    fontSize = 12.sp,
+                    lineHeight = 18.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            backupLauncher.launch("vocp_backup_${System.currentTimeMillis()}.json")
+                        },
+                        shape = RoundedCornerShape(50),
+                        modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = BrandBlueDeep),
+                    ) {
+                        Icon(Icons.Filled.Save, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("保存")
+                    }
+                    OutlinedButton(
+                        onClick = { restoreLauncher.launch("*/*") },
+                        shape = RoundedCornerShape(50),
+                        modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = BrandOrangeDeep),
+                    ) {
+                        Icon(Icons.Filled.Restore, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("復元")
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(20.dp))
 
         // ----- 共通項目 -----
         SectionLabel("共通項目")
@@ -437,6 +526,31 @@ fun TemplateSettingsPane(
     }
 
     // ----- ダイアログ類 -----
+
+    pendingRestore?.let { raw ->
+        AlertDialog(
+            onDismissRequest = { pendingRestore = null },
+            title = { Text("バックアップから復元") },
+            text = {
+                Text("現在保存されているコピー用・メール用のフォルダや定型文は、すべてこのファイルの内容に置き換えられます。よろしいですか？")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val ok = viewModel.importBackup(raw)
+                    pendingRestore = null
+                    scope.launch {
+                        snackbarHostState.showSnackbar(
+                            if (ok) "復元しました" else "読み込みに失敗しました（ファイルの形式が正しくありません）",
+                        )
+                    }
+                }) { Text("復元する") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingRestore = null }) { Text("キャンセル") }
+            },
+            properties = DialogProperties(dismissOnClickOutside = false),
+        )
+    }
 
     editorTarget?.let { (categoryId, existing) ->
         TemplateEditorDialog(
@@ -902,4 +1016,13 @@ private fun TemplateEditorDialog(
             },
         )
     }
+}
+
+/** バックアップファイル（content:// URI）の中身を文字列として読み込む。読めなければ null。 */
+private fun readTextFromUri(context: Context, uri: Uri): String? = try {
+    context.contentResolver.openInputStream(uri)?.use { input ->
+        input.bufferedReader(Charsets.UTF_8).use { it.readText() }
+    }
+} catch (e: Exception) {
+    null
 }

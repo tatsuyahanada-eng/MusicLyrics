@@ -13,8 +13,8 @@ android {
         applicationId = "com.voicetranscriber.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 24
-        versionName = "3.2"
+        versionCode = 25
+        versionName = "3.3"
     }
 
     // 固定の署名鍵。これにより毎回のビルドが同じ署名になり、

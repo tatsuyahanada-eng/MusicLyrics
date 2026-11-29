@@ -19,6 +19,8 @@ class TemplateViewModel(app: Application) : AndroidViewModel(app) {
 
     private val prefs = app.getSharedPreferences("templates", Context.MODE_PRIVATE)
     private val json = Json { ignoreUnknownKeys = true; prettyPrint = false }
+    // バックアップ用。中身を見たときに読めるよう整形して書き出す。
+    private val backupJson = Json { ignoreUnknownKeys = true; prettyPrint = true }
 
     private val _store = MutableStateFlow(load())
     val store: StateFlow<TemplateStore> = _store.asStateFlow()
@@ -215,6 +217,27 @@ class TemplateViewModel(app: Application) : AndroidViewModel(app) {
             val next = s.amountPresetsOf(kind) - value
             if (kind == TemplateKind.MAIL) s.copy(mailAmountPresets = next) else s.copy(amountPresets = next)
         }
+    }
+
+    // ----- バックアップ・復元 -----
+
+    /**
+     * コピー用・メール用の両方（フォルダ・定型文・共通項目・金額プリセット）を
+     * まとめてバックアップ用の JSON 文字列として書き出す。
+     */
+    fun exportBackup(): String = backupJson.encodeToString(TemplateStore.serializer(), _store.value)
+
+    /**
+     * バックアップ JSON を読み込んで、現在のデータをまるごと置き換える。
+     * 壊れたファイルなどで読み込めなければ false を返し、既存データはそのまま残る。
+     */
+    fun importBackup(raw: String): Boolean {
+        val parsed = runCatching {
+            json.decodeFromString(TemplateStore.serializer(), raw)
+        }.getOrNull() ?: return false
+        _store.value = parsed
+        save(parsed)
+        return true
     }
 
     private companion object {
