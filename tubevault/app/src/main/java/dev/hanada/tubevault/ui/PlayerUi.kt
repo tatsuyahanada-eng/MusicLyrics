@@ -665,54 +665,56 @@ private fun ImmersivePlayer(
                         .align(Alignment.TopStart)
                         .padding(horizontal = 24.dp, vertical = 16.dp),
                 )
-                Row(modifier = Modifier.align(Alignment.TopEnd).padding(4.dp)) {
-                    IconButton(
-                        onClick = lyrics::toggleFullscreenScatter,
-                        modifier = if (scatterVisible) {
-                            Modifier.background(Color.White.copy(alpha = 0.25f), CircleShape)
-                        } else {
-                            Modifier
-                        },
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.AutoAwesome,
-                            contentDescription = if (scatterVisible) "歌詞ランダム表示をOFF" else "歌詞ランダム表示をON",
-                            tint = if (scatterVisible) Color.White else Color.White.copy(alpha = 0.5f),
-                        )
-                    }
-                    IconButton(onClick = lyrics::toggleFullscreenLyrics) {
-                        Icon(
-                            imageVector = if (lyricsVisible) {
-                                Icons.Default.Subtitles
-                            } else {
-                                Icons.Default.SubtitlesOff
-                            },
-                            contentDescription = if (lyricsVisible) "歌詞を非表示" else "歌詞を表示",
-                            tint = Color.White,
-                        )
-                    }
-                    IconButton(onClick = { showLyricsDialog = true }) {
-                        Icon(
-                            imageVector = Icons.Default.Edit,
-                            contentDescription = "歌詞を検索・修正",
-                            tint = Color.White,
-                        )
-                    }
-                    IconButton(onClick = onExitFullscreen) {
-                        Icon(
-                            imageVector = Icons.Default.FullscreenExit,
-                            contentDescription = "全画面を終了",
-                            tint = Color.White,
-                        )
-                    }
-                }
-
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 12.dp),
                 ) {
+                    // Down here, clear of the title along the top edge, with the
+                    // seek bar right below so the whole control cluster sits
+                    // within one thumb's reach.
+                    Row(modifier = Modifier.align(Alignment.End)) {
+                        IconButton(
+                            onClick = lyrics::toggleFullscreenScatter,
+                            modifier = if (scatterVisible) {
+                                Modifier.background(Color.White.copy(alpha = 0.25f), CircleShape)
+                            } else {
+                                Modifier
+                            },
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.AutoAwesome,
+                                contentDescription = if (scatterVisible) "歌詞ランダム表示をOFF" else "歌詞ランダム表示をON",
+                                tint = if (scatterVisible) Color.White else Color.White.copy(alpha = 0.5f),
+                            )
+                        }
+                        IconButton(onClick = lyrics::toggleFullscreenLyrics) {
+                            Icon(
+                                imageVector = if (lyricsVisible) {
+                                    Icons.Default.Subtitles
+                                } else {
+                                    Icons.Default.SubtitlesOff
+                                },
+                                contentDescription = if (lyricsVisible) "歌詞を非表示" else "歌詞を表示",
+                                tint = Color.White,
+                            )
+                        }
+                        IconButton(onClick = { showLyricsDialog = true }) {
+                            Icon(
+                                imageVector = Icons.Default.Edit,
+                                contentDescription = "歌詞を検索・修正",
+                                tint = Color.White,
+                            )
+                        }
+                        IconButton(onClick = onExitFullscreen) {
+                            Icon(
+                                imageVector = Icons.Default.FullscreenExit,
+                                contentDescription = "全画面を終了",
+                                tint = Color.White,
+                            )
+                        }
+                    }
                     SeekBar(controller = controller, onDark = true)
                     TransportRow(controller = controller, onDark = true)
                 }
