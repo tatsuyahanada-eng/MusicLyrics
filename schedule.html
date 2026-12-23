@@ -23,7 +23,7 @@
       } catch (e) { document.documentElement.setAttribute('data-theme', 'light'); }
     })();
   </script>
-  <link rel="stylesheet" href="schedule.css?v=61">
+  <link rel="stylesheet" href="schedule.css?v=62">
 </head>
 <body class="sc-body">
 
@@ -87,6 +87,7 @@
         <li><span class="sc-chip sc-chip-confirmed">確定</span> 確定した仕事（バーが青）</li>
         <li><span class="sc-chip sc-chip-tentative">仮</span> 仮出勤（バーがオレンジ）</li>
         <li><span class="sc-chip sc-chip-conflict">⚠</span> 重複あり</li>
+        <li class="sc-legend-rt"><span class="sc-vrt sc-vrt-legend" aria-hidden="true"></span> 今日のルーチンの時刻</li>
       </ul>
 
       <div id="stats" class="sc-stats"></div>
@@ -656,6 +657,6 @@
     </div>
   </div>
 
-  <script src="schedule.js?v=61"></script>
+  <script src="schedule.js?v=62"></script>
 </body>
 </html>

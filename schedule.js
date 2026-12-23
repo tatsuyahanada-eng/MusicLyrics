@@ -1128,7 +1128,14 @@ function renderCalendar() {
     if (key === today) rcls.push('sc-vrow-today');
     // 今日の行には、いまの時刻の線を引く
     const nowLine = key === today ? '<div class="sc-vnow" id="nowLine" aria-hidden="true"></div>' : '';
-    rows.push(`<div class="${rcls.join(' ')}">${dateCell}${cells}${bars}${nowLine}</div>`);
+    // 今日の行には、ルーチンの時刻に小さな印を付ける（済み＝緑、遅れ＝赤、これから＝ルーチンの色）
+    const rtPins = key === today && state.routines.length
+      ? routineItemsOn(key).filter((it) => it.time).map((it) => {
+        const st = it.status === 'done' ? 'done' : it.status === 'skip' ? 'skip' : routineItemLate(it) ? 'late' : 'todo';
+        return `<span class="sc-vrt sc-vrt-${st}" style="margin-left:calc(${timeToPct(toMinutes(it.time)).toFixed(3)}% - 6px)" title="${escapeHtml(it.time + ' ' + it.routine.title)}" aria-hidden="true"></span>`;
+      }).join('')
+      : '';
+    rows.push(`<div class="${rcls.join(' ')}">${dateCell}${cells}${bars}${nowLine}${rtPins}</div>`);
   }
 
   elCalendar.innerHTML = head + rows.join('');
@@ -4553,14 +4560,95 @@ function setRoutineStatus(key, status) {
 
 const ROUTINE_BACKLOG_SHOW = 5;   // やり残しは新しいものからこの件数だけ出し、残りは件数で示す
 
+let routineBacklogOpen = false;   // やり残しの一覧を開いているか（既定は畳む：今日の分を目立たせる）
+
 function routineBacklogHtml(backlog) {
   if (!backlog.length) return '';
   const shown = backlog.slice(-ROUTINE_BACKLOG_SHOW).reverse();   // 新しい日から
   const more = backlog.length - shown.length;
-  return `<div class="sc-rt-group sc-rt-backlog"><p class="sc-rt-group-title">⚠ やり残し ${backlog.length}件（${ROUTINE_BACKLOG_DAYS}日以内）<button type="button" class="sc-rt-mini" data-rt-clear-backlog>まとめて「今回なし」にする</button></p>`
-    + shown.map((it) => routineItemHtml(it, { showDate: true })).join('')
-    + (more ? `<p class="sc-rt-more">ほかに ${more}件（さらに前の日の分）</p>` : '')
-    + '</div>';
+  const open = routineBacklogOpen;
+  return `<div class="sc-rt-backlog${open ? ' sc-rt-backlog-open' : ''}">
+    <div class="sc-rt-backlog-head">
+      <button type="button" class="sc-rt-backlog-toggle" data-rt-backlog-toggle aria-expanded="${open}">
+        <span class="sc-rt-backlog-icon" aria-hidden="true">!</span>
+        <span>やり残し <b>${backlog.length}</b>件</span>
+        <small>（${ROUTINE_BACKLOG_DAYS}日以内）</small>
+        <span class="sc-rt-backlog-caret" aria-hidden="true"></span>
+      </button>
+      <button type="button" class="sc-rt-mini" data-rt-clear-backlog>まとめて今回なし</button>
+    </div>
+    ${open ? `<div class="sc-rt-list">${shown.map((it) => routineItemHtml(it, { showDate: true })).join('')}</div>`
+      + (more ? `<p class="sc-rt-more">ほかに ${more}件（さらに前の日の分）</p>` : '') : ''}
+  </div>`;
+}
+
+/** 「あと1時間20分」「40分すぎ」 */
+function routineDueLabel(it, now) {
+  if (!it.time || it.status) return '';
+  const n = now || new Date();
+  const diff = toMinutes(it.time) - (n.getHours() * 60 + n.getMinutes());
+  const fmt = (m) => (m >= 60 ? `${Math.floor(m / 60)}時間` : '') + (m % 60 ? `${m % 60}分` : '');
+  if (diff > 0) return `あと${fmt(diff)}`;
+  if (diff === 0) return 'いま';
+  return `${fmt(-diff)}すぎ`;
+}
+
+/** 今日の項目のうち、いちばん先に片付けるもの（遅れているもの → これからのもの → 今日中のもの） */
+function routineFocusItem(items) {
+  return items.find((it) => routineItemLate(it))
+    || items.find((it) => !it.status && it.time)
+    || items.find((it) => !it.status)
+    || null;
+}
+
+/** 進み具合の輪（完了／全体） */
+function routineRingHtml(done, total) {
+  const r = 22;
+  const c = 2 * Math.PI * r;
+  const f = total ? done / total : 0;
+  return `<span class="sc-rt-ring${total && done === total ? ' sc-rt-ring-full' : ''}" role="img" aria-label="${done}/${total}件 完了">
+    <svg viewBox="0 0 52 52" aria-hidden="true">
+      <circle class="sc-rt-ring-bg" cx="26" cy="26" r="${r}"></circle>
+      <circle class="sc-rt-ring-fg" cx="26" cy="26" r="${r}" stroke-dasharray="${(c * f).toFixed(2)} ${c.toFixed(2)}"></circle>
+    </svg>
+    <span class="sc-rt-ring-num"><b>${done}</b><i>/${total}</i></span>
+  </span>`;
+}
+
+/** 今日のルーチンの見出し（輪・次にやること・完了ボタン） */
+function routineHeroHtml(items, backlog, opts) {
+  const o = opts || {};
+  const doneN = items.filter((it) => it.status).length;
+  const focus = routineFocusItem(items);
+  const late = focus && routineItemLate(focus);
+  let main;
+  if (!items.length) {
+    main = '<p class="sc-rt-hero-next">今日のルーチンはありません</p>';
+  } else if (!focus) {
+    main = '<p class="sc-rt-hero-next sc-rt-hero-alldone">すべて完了しました <span aria-hidden="true">🎉</span></p>';
+  } else {
+    const due = routineDueLabel(focus);
+    main = `<p class="sc-rt-hero-label">${late ? '遅れています' : '次にやること'}</p>
+      <p class="sc-rt-hero-next">
+        <span class="sc-rt-hero-time">${escapeHtml(focus.time || '今日中')}</span>
+        <span class="sc-rt-hero-title">${escapeHtml(focus.routine.title)}</span>
+        ${due ? `<span class="sc-rt-hero-due${late ? ' sc-rt-hero-due-late' : ''}">${escapeHtml(due)}</span>` : ''}
+      </p>`;
+  }
+  const lateN = items.filter((it) => routineItemLate(it)).length;
+  const segs = items.map((it) => `<i class="${it.status === 'done' ? 'sc-rt-seg-done' : it.status === 'skip' ? 'sc-rt-seg-skip' : routineItemLate(it) ? 'sc-rt-seg-late' : ''}"></i>`).join('');
+  return `<div class="sc-rt-hero${late ? ' sc-rt-hero-late' : ''}${items.length && !focus ? ' sc-rt-hero-done' : ''}">
+    ${routineRingHtml(doneN, items.length)}
+    <div class="sc-rt-hero-main">
+      <p class="sc-rt-hero-eyebrow">${o.inSheet ? '' : '🔁 今日のルーチン'}<span>${escapeHtml(formatDate(todayKey()))}</span>${lateN ? `<em class="sc-rt-hero-badge">遅れ ${lateN}</em>` : ''}${backlog.length ? `<em class="sc-rt-hero-badge sc-rt-hero-badge-soft">やり残し ${backlog.length}</em>` : ''}</p>
+      ${main}
+    </div>
+    <div class="sc-rt-hero-actions">
+      ${focus ? `<button type="button" class="sc-rt-hero-done-btn" data-rt-done="${escapeHtml(focus.key)}" aria-label="「${escapeHtml(focus.routine.title)}」を完了にする"><span aria-hidden="true">✓</span>完了</button>` : ''}
+      ${o.collapse ? `<button type="button" class="sc-rt-hero-toggle" data-rt-collapse aria-expanded="${!o.collapsed}" aria-label="${o.collapsed ? '一覧を開く' : '一覧を畳む'}">${o.collapsed ? '一覧' : '畳む'}<span aria-hidden="true" class="sc-rt-hero-caret"></span></button>` : ''}
+    </div>
+    ${items.length ? `<div class="sc-rt-segs" aria-hidden="true">${segs}</div>` : ''}
+  </div>`;
 }
 
 /** チェックリストの1行 */
@@ -4571,19 +4659,30 @@ function routineItemHtml(it, opts) {
   if (it.status === 'done') cls.push('sc-rt-done');
   if (it.status === 'skip') cls.push('sc-rt-skip');
   if (late) cls.push('sc-rt-late');
+  if (o.focus) cls.push('sc-rt-focus');
   const r = it.routine;
   const when = it.time ? it.time : '今日中';
+  const chip = it.status === 'done' ? '' : it.status === 'skip' ? '<span class="sc-rt-chip sc-rt-chip-skip">今回なし</span>'
+    : late ? `<span class="sc-rt-chip sc-rt-chip-late">${o.showDate ? '未完了' : escapeHtml(routineDueLabel(it) || '遅れ')}</span>`
+      : o.focus ? `<span class="sc-rt-chip sc-rt-chip-next">次${routineDueLabel(it) ? '・' + escapeHtml(routineDueLabel(it)) : ''}</span>` : '';
   return `<div class="${cls.join(' ')}">
     <label class="sc-rt-check">
       <input type="checkbox" data-rt-toggle="${escapeHtml(it.key)}" ${it.status === 'done' ? 'checked' : ''} aria-label="完了にする">
-      <span class="sc-rt-time">${o.showDate ? `<b>${formatDate(it.date)}</b> ` : ''}${escapeHtml(o.showDate && !it.time ? '' : when)}</span>
-      <span class="sc-rt-title">${escapeHtml(r.title)}${!o.noTag && routineTag(r) ? `<small>${escapeHtml(routineTag(r))}</small>` : ''}</span>
+      <span class="sc-rt-time">${o.showDate ? `<b>${formatDate(it.date)}</b>` : ''}${escapeHtml(o.showDate && !it.time ? '' : when)}</span>
+      <span class="sc-rt-title">${escapeHtml(r.title)}${!o.noTag && routineTag(r) ? `<small>${escapeHtml(routineTag(r))}</small>` : ''}${chip}</span>
     </label>
     ${it.status === 'skip'
-      ? `<button type="button" class="sc-rt-mini" data-rt-unskip="${escapeHtml(it.key)}">戻す</button>`
-      : it.status ? '' : `<button type="button" class="sc-rt-mini" data-rt-skip="${escapeHtml(it.key)}" title="今回はやらない">今回なし</button>`}
+      ? `<button type="button" class="sc-rt-mini sc-rt-mini-ghost" data-rt-unskip="${escapeHtml(it.key)}">戻す</button>`
+      : it.status ? '' : `<button type="button" class="sc-rt-mini sc-rt-mini-ghost" data-rt-skip="${escapeHtml(it.key)}" title="今回はやらない">今回なし</button>`}
     ${r.note ? `<p class="sc-rt-note">${escapeHtml(r.note)}</p>` : ''}
   </div>`;
+}
+
+/** 今日のチェックリスト（時刻の流れに沿って並べる） */
+function routineListHtml(items) {
+  if (!items.length) return '';
+  const focus = routineFocusItem(items);
+  return `<div class="sc-rt-list sc-rt-timeline">${items.map((it) => routineItemHtml(it, { focus: it === focus && !routineItemLate(it) })).join('')}</div>`;
 }
 
 /** 今日のチェックリスト（カレンダーの上） */
@@ -4594,29 +4693,17 @@ function renderRoutineToday() {
   const items = routineItemsOn(today);
   const backlog = routineBacklog(today);
   updateRoutinePill(items, backlog);
+  document.body.classList.toggle('sc-has-routines', state.routines.length > 0);
   if (!state.routines.length) { box.hidden = true; box.innerHTML = ''; return; }
   box.hidden = false;
-
-  const doneN = items.filter((it) => it.status).length;
-  const lateN = items.filter((it) => routineItemLate(it)).length;
   let collapsed = false;
   try { collapsed = localStorage.getItem(ROUTINE_COLLAPSE_STORE) === '1'; } catch (err) { /* 既定は開く */ }
-  const next = items.find((it) => !it.status);
-  const summary = !items.length ? '今日のルーチンはありません'
-    : doneN === items.length ? 'すべて完了しました'
-      : `次：${next.time || '今日中'} ${next.routine.title}`;
-
-  box.innerHTML = `
-    <button type="button" class="sc-rt-head" data-rt-collapse aria-expanded="${!collapsed}">
-      <span class="sc-rt-head-title">🔁 今日のルーチン</span>
-      <span class="sc-rt-count${lateN || backlog.length ? ' sc-rt-count-warn' : doneN === items.length && items.length ? ' sc-rt-count-ok' : ''}">${doneN}/${items.length}</span>
-      <span class="sc-rt-summary">${escapeHtml(summary)}${backlog.length ? `　<b class="sc-rt-warn">やり残し ${backlog.length}件</b>` : ''}</span>
-      <span class="sc-rt-caret" aria-hidden="true">${collapsed ? '▾' : '▴'}</span>
-    </button>
-    ${collapsed ? '' : `<div class="sc-rt-body">
-      ${items.length ? `<div class="sc-rt-group">${items.map((it) => routineItemHtml(it)).join('')}</div>` : '<p class="sc-empty-note">今日のルーチンはありません。</p>'}
+  box.classList.toggle('sc-rt-today-collapsed', collapsed);
+  box.innerHTML = routineHeroHtml(items, backlog, { collapse: true, collapsed: collapsed })
+    + (collapsed ? '' : `<div class="sc-rt-body">
+      ${items.length ? routineListHtml(items) : ''}
       ${routineBacklogHtml(backlog)}
-    </div>`}`;
+    </div>`);
 }
 
 /** スマホ：画面の下に、残りの件数を出す（押すとチェックリストを開く） */
@@ -4626,10 +4713,15 @@ function updateRoutinePill(items, backlog) {
   const remain = items.filter((it) => !it.status).length + backlog.length;
   pill.hidden = !remain;
   if (!remain) return;
-  const late = items.some((it) => routineItemLate(it)) || backlog.length > 0;
+  const late = items.some((it) => routineItemLate(it));
   pill.classList.toggle('sc-rt-pill-warn', late);
-  pill.innerHTML = `🔁 <b>${remain}</b><span>件</span>`;
-  pill.setAttribute('aria-label', `今日のルーチン 残り${remain}件`);
+  const doneN = items.filter((it) => it.status).length;
+  const todayLeft = items.length - doneN;
+  // 今日の残りを大きく、やり残しは赤い点で知らせる
+  pill.innerHTML = (items.length ? routineRingHtml(doneN, items.length) : '')
+    + `<span class="sc-rt-pill-text"><small>${todayLeft ? '今日の残り' : 'やり残し'}</small><b>${todayLeft || backlog.length}<i>件</i></b></span>`
+    + (backlog.length && todayLeft ? `<span class="sc-rt-pill-dot" aria-hidden="true">${backlog.length > 99 ? '99+' : backlog.length}</span>` : '');
+  pill.setAttribute('aria-label', `今日のルーチン 残り${todayLeft}件${backlog.length ? `、やり残し${backlog.length}件` : ''}`);
 }
 
 /** スマホ：今日のルーチンを下からのシートで出す */
@@ -4654,10 +4746,9 @@ function renderRoutineSheet() {
   const today = todayKey();
   const items = routineItemsOn(today);
   const backlog = routineBacklog(today);
-  $('routineSheetBody').innerHTML = `
-    <div class="sc-rt-group"><p class="sc-rt-group-title">${formatDate(today, 'long')}</p>
-      ${items.length ? items.map((it) => routineItemHtml(it)).join('') : '<p class="sc-empty-note">今日のルーチンはありません。</p>'}</div>
-    ${routineBacklogHtml(backlog)}`;
+  $('routineSheetBody').innerHTML = routineHeroHtml(items, backlog, { inSheet: true })
+    + (items.length ? routineListHtml(items) : '')
+    + routineBacklogHtml(backlog);
 }
 
 /** 日付を選んだときのパネルに出す、その日のルーチン */
@@ -4667,7 +4758,7 @@ function routineDayBlockHtml(dateKey) {
   const doneN = items.filter((it) => it.status).length;
   return `<div class="sc-side-block sc-rt-dayblock">
     <p class="sc-side-block-title">🔁 この日のルーチン（${doneN}/${items.length}）</p>
-    ${items.map((it) => routineItemHtml(it)).join('')}
+    <div class="sc-rt-list">${items.map((it) => routineItemHtml(it)).join('')}</div>
   </div>`;
 }
 
@@ -4885,7 +4976,7 @@ function jobRoutinesHtml(j) {
   const items = routineItemsOn(j.date).filter((it) => it.routine.kind === 'job' && it.routine.jobId === j.id);
   const open = items.length > 0;
   return `<div class="sc-job-rt">
-    ${open ? `<p class="sc-job-rt-title">🔁 この予定の作業（${items.filter((it) => it.status).length}/${items.length}）</p>${items.map((it) => routineItemHtml(it, { noTag: true })).join('')}` : ''}
+    ${open ? `<p class="sc-job-rt-title">🔁 この予定の作業（${items.filter((it) => it.status).length}/${items.length}）</p><div class="sc-rt-list">${items.map((it) => routineItemHtml(it, { noTag: true })).join('')}</div>` : ''}
     <button type="button" class="sc-rt-mini sc-job-rt-open" data-rt-job-open="${j.id}" ${open ? 'hidden' : ''}>🔁 この予定の作業を追加</button>
     <div class="sc-job-rt-add" data-rt-job-row="${j.id}" ${open ? '' : 'hidden'}>
       <input class="sc-input sc-input-sm" type="text" data-rt-job-title="${j.id}" placeholder="例）前日に資材を確認／完了報告" autocomplete="off" enterkeyhint="done">
@@ -4950,6 +5041,21 @@ function handleRoutineClick(ev) {
     renderRoutineToday();
     return true;
   }
+  const doneBtn = t.closest('[data-rt-done]');
+  if (doneBtn) {
+    setRoutineStatus(doneBtn.dataset.rtDone, 'done');
+    afterRoutineChange();
+    renderRoutineSheet();
+    const left = routineItemsOn(todayKey()).filter((it) => !it.status).length;
+    toast(left ? `完了にしました（今日の残り${left}件）` : '今日のルーチンはすべて完了です');
+    return true;
+  }
+  if (t.closest('[data-rt-backlog-toggle]')) {
+    routineBacklogOpen = !routineBacklogOpen;
+    renderRoutineToday();
+    renderRoutineSheet();
+    return true;
+  }
   if (t.closest('[data-rt-clear-backlog]')) {
     const list = routineBacklog();
     if (!list.length) return true;
@@ -4975,8 +5081,8 @@ function handleRoutineChange(ev) {
   setRoutineStatus(cb.dataset.rtToggle, cb.checked ? 'done' : '');
   afterRoutineChange();
   if (cb.checked) {
-    const left = routineItemsOn(todayKey()).filter((it) => !it.status).length + routineBacklog().length;
-    toast(left ? `完了にしました（残り${left}件）` : '今日のルーチンはすべて完了です');
+    const left = routineItemsOn(todayKey()).filter((it) => !it.status).length;
+    toast(left ? `完了にしました（今日の残り${left}件）` : '今日のルーチンはすべて完了です');
   }
   return true;
 }
