@@ -1559,10 +1559,7 @@ function renderSidePanel() {
 
   const header = `
     <button type="button" class="sc-modal-close" data-modal-close aria-label="閉じる">✕</button>
-    <div>
-      <p class="sc-side-date">${formatDate(key, 'long')}${slot ? `　<span class="sc-slot-badge">${escapeHtml(slot.name)}</span>` : ''}</p>
-      <p class="sc-side-date-sub">${slot ? `${slot.start}〜${slot.end}　` : ''}${hol ? '🎌 ' + escapeHtml(hol) : ''}${key < todayKey() ? ' （過去の日付）' : ''}</p>
-    </div>`;
+    ${dayHeroHtml(key, slot)}`;
 
   const wishBlock = `
     <div class="sc-side-block">
@@ -1578,10 +1575,18 @@ function renderSidePanel() {
       </div>
     </div>`;
 
-  const jobsBlock = `
+  // 枠を選んだとき：その枠の予定の詳細。日付を選んだとき：1日の流れ（押すと詳細）
+  const jobsBlock = slot ? `
     <div class="sc-side-block">
-      <p class="sc-side-block-title">${slot ? `この枠の予定` : 'この日の予定'}（${dayJobs.length}件）</p>
-      ${cards || '<p class="sc-empty-note">まだ予定はありません。</p>'}
+      <div class="sc-side-block-head">
+        <p class="sc-side-block-title">この枠の予定<span class="sc-side-count">${dayJobs.length}</span></p>
+        <button type="button" class="sc-day-all" data-day-all>この日の予定をすべて見る<span aria-hidden="true">›</span></button>
+      </div>
+      ${cards || '<p class="sc-empty-note">この枠に予定はありません。</p>'}
+    </div>` : `
+    <div class="sc-side-block">
+      <p class="sc-side-block-title">この日の予定<span class="sc-side-count">${dayJobs.length}</span></p>
+      ${dayAgendaHtml(dayJobs, conflicts) || '<p class="sc-empty-note">まだ予定はありません。</p>'}
     </div>`;
 
   if (view.formOpen) {
@@ -1605,6 +1610,140 @@ function renderSidePanel() {
   updateFormAlert();
 }
 
+/** 分の長さを「3時間」「1時間30分」に */
+function minutesLabel(min) {
+  const h = Math.floor(min / 60);
+  const m = min % 60;
+  return (h ? `${h}時間` : '') + (m ? `${m}分` : '');
+}
+
+/** 1日の帯（5:00〜23:00）。予定・選んだ枠・いまの時刻・ルーチンの印をまとめて描く */
+function dayTrackHtml(key, dayJobs, slot) {
+  const N = SLOTS.length;
+  const pct = (x) => (x / N * 100).toFixed(2);
+  const blocks = dayJobs.map((j) => {
+    const r = j.allDay ? { x0: 0, x1: N } : jobTimeRange(j, { x0: 0, x1: N });
+    const cls = ['sc-day-track-job', j.status === 'tentative' ? 'sc-day-track-t' : 'sc-day-track-c'];
+    if (j.allDay) cls.push('sc-day-track-all');
+    return `<span class="${cls.join(' ')}" style="left:${pct(r.x0)}%;width:${Math.max(0.8, (r.x1 - r.x0) / N * 100).toFixed(2)}%"></span>`;
+  }).join('');
+  const si = slot ? SLOTS.findIndex((s2) => s2.id === slot.id) : -1;
+  const sel = si >= 0 ? `<span class="sc-day-track-sel" style="left:${pct(si)}%;width:${pct(1)}%"></span>` : '';
+  let now = '';
+  if (key === todayKey()) {
+    const d = new Date();
+    const min = d.getHours() * 60 + d.getMinutes();
+    if (min >= toMinutes(SLOTS[0].start) && min <= slotColRange(N - 1).end) now = `<span class="sc-day-track-now" style="left:${timeToPct(min).toFixed(2)}%"></span>`;
+  }
+  const pins = state.routines.length
+    ? routineItemsOn(key).filter((it) => it.time).map((it) => `<span class="sc-day-track-pin${it.status ? ' sc-day-track-pin-done' : routineItemLate(it) ? ' sc-day-track-pin-late' : ''}" style="left:${timeToPct(toMinutes(it.time)).toFixed(2)}%"></span>`).join('')
+    : '';
+  const ticks = SLOTS.map((s2, i) => `<span${si === i ? ' class="sc-day-track-tick-sel"' : ''} style="left:${pct(i)}%"><b>${escapeHtml(s2.name)}</b>${slotColRange(i).start / 60}</span>`).join('')
+    + `<span class="sc-day-track-last" style="left:100%">${slotColRange(N - 1).end / 60}</span>`;
+  const divs = SLOTS.slice(1).map((s2, i) => `<i style="left:${pct(i + 1)}%"></i>`).join('');
+  return `<div class="sc-day-track" aria-hidden="true">
+    <div class="sc-day-track-bar">${divs}${sel}${blocks}${now}${pins}</div>
+    <div class="sc-day-track-ticks">${ticks}</div>
+  </div>`;
+}
+
+/** 日付・枠を選んだときのパネルの見出し（今日のルーチンと同じ帯のデザイン） */
+function dayHeroHtml(key, slot) {
+  const d = fromKey(key);
+  const today = todayKey();
+  const hol = holidayName(key);
+  const wish = state.wishes[key] || null;
+  const jobs = jobsOn(key);
+  const conf = jobs.filter((j) => j.status !== 'tentative').length;
+  const tent = jobs.length - conf;
+  const timed = jobs.filter((j) => !j.allDay);
+  const totalMin = Math.round(timed.reduce((a, j) => a + jobDuration(j) * 60, 0));
+  const lastEnd = timed.reduce((m, j) => Math.max(m, toMinutes(j.end) <= toMinutes(j.start) ? toMinutes(j.end) + 1440 : toMinutes(j.end)), 0);
+  const span = timed.length ? `${shortTime(timed[0].start)}〜${shortTime(fromMinutes(lastEnd))}` : '';
+  const rtItems = state.routines.length ? routineItemsOn(key) : [];
+  const rtDone = rtItems.filter((it) => it.status).length;
+  const cls = ['sc-day-hero'];
+  if (key === today) cls.push('sc-day-hero-today');
+  else if (key < today) cls.push('sc-day-hero-past');
+  if (wish === WISH_OFF) cls.push('sc-day-hero-off');
+  const dow = d.getDay();
+  const diff = Math.round((fromKey(key) - fromKey(today)) / 86400000);
+  const tag = diff === 0 ? '今日' : diff === 1 ? '明日' : diff === -1 ? '昨日' : diff > 0 ? `${diff}日後` : `${-diff}日前`;
+  const title = slot
+    ? `<span class="sc-day-hero-slot">${escapeHtml(slot.name)}</span><span class="sc-day-hero-slottime">${slot.start}〜${slot.end}</span>`
+    : jobs.length ? `予定 <b>${jobs.length}</b>件${totalMin ? `<span class="sc-day-hero-sub">稼働 ${minutesLabel(totalMin)}</span>` : ''}`
+      : wish === WISH_OFF ? '休み希望の日' : '予定はありません';
+  const stats = [];
+  if (conf) stats.push(`<span class="sc-day-stat"><i class="sc-day-dot-c"></i>確定 ${conf}</span>`);
+  if (tent) stats.push(`<span class="sc-day-stat"><i class="sc-day-dot-t"></i>仮 ${tent}</span>`);
+  if (span && !slot) stats.push(`<span class="sc-day-stat">${span}</span>`);
+  if (slot && jobs.length) stats.push(`<span class="sc-day-stat">この日 ${jobs.length}件${totalMin ? `・${minutesLabel(totalMin)}` : ''}</span>`);
+  if (rtItems.length) stats.push(`<span class="sc-day-stat">🔁 ルーチン ${rtDone}/${rtItems.length}</span>`);
+  return `<div class="${cls.join(' ')}">
+    <div class="sc-day-hero-date${dow === 0 || hol ? ' sc-day-hero-sun' : dow === 6 ? ' sc-day-hero-sat' : ''}">
+      <span class="sc-day-hero-month">${d.getMonth() + 1}月</span>
+      <b>${d.getDate()}</b>
+      <span class="sc-day-hero-wd">${WD[dow]}曜日</span>
+    </div>
+    <div class="sc-day-hero-main">
+      <p class="sc-day-hero-eyebrow">
+        <span class="sc-day-hero-tag">${tag}</span>
+        <span class="sc-day-hero-year">${d.getFullYear()}年</span>
+        ${hol ? `<span class="sc-day-hero-chip">🎌 ${escapeHtml(hol)}</span>` : ''}
+        ${wish === WISH_AVAILABLE ? '<span class="sc-day-hero-chip">◯ 稼働可</span>' : wish === WISH_OFF ? '<span class="sc-day-hero-chip sc-day-hero-chip-off">✕ 休み希望</span>' : ''}
+      </p>
+      <p class="sc-day-hero-title">${title}</p>
+      ${stats.length ? `<p class="sc-day-hero-stats">${stats.join('')}</p>` : ''}
+    </div>
+    ${dayTrackHtml(key, jobs, slot)}
+  </div>`;
+}
+
+/** 日付を選んだときの、1日の予定の流れ（押すとその予定の詳細） */
+function dayAgendaHtml(dayJobs, conflicts) {
+  if (!dayJobs.length) return '';
+  const out = [];
+  let prevEnd = null;
+  dayJobs.forEach((j) => {
+    if (!j.allDay && prevEnd !== null) {
+      const gap = toMinutes(j.start) - prevEnd;
+      if (gap >= 30) out.push(`<div class="sc-agenda-gap"><span>空き ${minutesLabel(gap)}</span></div>`);
+      else if (gap < 0) out.push('<div class="sc-agenda-gap sc-agenda-gap-bad"><span>⚠ 時間が重なっています</span></div>');
+    }
+    if (!j.allDay) {
+      let e = toMinutes(j.end);
+      if (e <= toMinutes(j.start)) e += 1440;
+      prevEnd = prevEnd === null ? e : Math.max(prevEnd, e);
+    }
+    const tentative = j.status === 'tentative';
+    const projColor = state.settings.projectColors[j.title] || '';
+    const proj = jobSubLabel(j);
+    const visits = jobVisits(j);
+    const meta = [
+      proj ? `<span><i class="sc-jc-dot"${projColor ? ` style="background:${escapeHtml(projColor)}"` : ''}></i>${escapeHtml(proj)}</span>` : '',
+      visits.length ? `<span>📍 ${escapeHtml(visits[0])}</span>` : '',
+    ].filter(Boolean).join('');
+    const cls = ['sc-agenda-item', tentative ? 'sc-agenda-t' : 'sc-agenda-c'];
+    if (conflicts.has(j.id)) cls.push('sc-agenda-conflict');
+    out.push(`<button type="button" class="${cls.join(' ')}" data-day-job="${j.id}">
+      <span class="sc-agenda-time">${j.allDay ? '<b>終日</b>' : `<b>${escapeHtml(shortTime(j.start))}</b><i>${escapeHtml(shortTime(j.end))}</i>`}</span>
+      <span class="sc-agenda-node" aria-hidden="true"></span>
+      <span class="sc-agenda-body">
+        <span class="sc-agenda-badges">
+          <span class="sc-agenda-status">${tentative ? '仮出勤' : '確定'}</span>
+          ${!j.allDay && durationLabel(j) ? `<span class="sc-agenda-dur">${escapeHtml(durationLabel(j))}</span>` : ''}
+          ${j.workType ? `<span class="sc-agenda-dur">${escapeHtml(j.workType)}</span>` : ''}
+          ${conflicts.has(j.id) ? '<span class="sc-agenda-warn">⚠ 重複</span>' : ''}
+        </span>
+        <strong class="sc-agenda-title">${escapeHtml(jobHeading(j))}</strong>
+        ${meta ? `<span class="sc-agenda-meta">${meta}</span>` : ''}
+      </span>
+      <span class="sc-agenda-chev" aria-hidden="true"></span>
+    </button>`);
+  });
+  return `<div class="sc-agenda">${out.join('')}</div>`;
+}
+
 /** 「2時間」「1時間30分」 */
 function durationLabel(j) {
   if (j.allDay) return '終日';
@@ -1613,23 +1752,6 @@ function durationLabel(j) {
   const h = Math.floor(min / 60);
   const m = min % 60;
   return (h ? `${h}時間` : '') + (m ? `${m}分` : '');
-}
-
-/** 1日の流れ（5:00〜23:00）の中で、その予定がどこにあるかを示す細い帯 */
-function jobDayTrackHtml(j) {
-  let x0 = 0, x1 = 100;
-  if (!j.allDay) {
-    const r = jobTimeRange(j, { x0: 0, x1: SLOTS.length });
-    x0 = r.x0 / SLOTS.length * 100;
-    x1 = r.x1 / SLOTS.length * 100;
-  }
-  const marks = SLOTS.map((s2, i) => `<span class="sc-jc-track-mark" style="left:${(i / SLOTS.length * 100).toFixed(2)}%">`
-    + `<b>${s2.name}</b><i>${slotColRange(i).start / 60}</i></span>`).join('')
-    + `<span class="sc-jc-track-mark sc-jc-track-last" style="left:100%"><i>${slotColRange(SLOTS.length - 1).end / 60}</i></span>`;
-  return `<div class="sc-jc-track" aria-hidden="true">
-      <div class="sc-jc-track-bar"><span class="sc-jc-track-fill" style="left:${x0.toFixed(2)}%;width:${Math.max(1.5, x1 - x0).toFixed(2)}%"></span></div>
-      <div class="sc-jc-track-marks">${marks}</div>
-    </div>`;
 }
 
 /** 日付・枠を選んだときに出す、登録済みの予定のカード */
@@ -1657,7 +1779,7 @@ function jobCardHtml(j, conflicts) {
   });
   const start = j.allDay ? '終日' : shortTime(j.start);
   const end = j.allDay ? '' : `〜${shortTime(j.end)}`;
-  return `<article class="${cls.join(' ')}">
+  return `<article class="${cls.join(' ')}" data-card-job="${j.id}">
     <div class="sc-jc-head">
       <div class="sc-jc-when">
         <span class="sc-jc-start">${escapeHtml(start)}</span>
@@ -1673,7 +1795,7 @@ function jobCardHtml(j, conflicts) {
         ${proj ? `<p class="sc-jc-proj"><i class="sc-jc-dot"${projColor ? ` style="background:${escapeHtml(projColor)}"` : ''}></i>${escapeHtml(proj)}</p>` : ''}
       </div>
     </div>
-    ${jobDayTrackHtml(j)}
+    <div class="sc-jc-body">
     ${rows.length ? `<dl class="sc-jc-info">${rows.join('')}</dl>` : ''}
     ${j.note ? `<div class="sc-jc-note"><span class="sc-jc-note-label">メモ</span><p>${escapeHtml(j.note)}</p></div>` : ''}
     ${warn}
@@ -1684,6 +1806,7 @@ function jobCardHtml(j, conflicts) {
       <button type="button" class="sc-jc-btn" data-dup="${j.id}">複製</button>
       ${gcalUrl ? `<a class="sc-jc-btn" href="${escapeHtml(gcalUrl)}" target="_blank" rel="noopener">Googleカレンダー</a>` : ''}
       <button type="button" class="sc-jc-btn sc-jc-btn-del" data-del="${j.id}">削除</button>
+    </div>
     </div>
   </article>`;
 }
@@ -7109,6 +7232,25 @@ function bindEvents() {
       } else {
         apply();
       }
+      return;
+    }
+
+    const dayJobBtn = ev.target.closest('[data-day-job]');
+    if (dayJobBtn && view.selected) {
+      // 1日の流れから予定を押した → その予定の枠の詳細へ（見出しは同じ Day の帯）
+      const j = state.jobs.find((x) => x.id === dayJobBtn.dataset.dayJob);
+      if (j) {
+        selectDate(j.date, { slot: (j.allDay ? SLOTS[0].id : primarySlotId(j)) || SLOTS[0].id, popup: true });
+        const card = elSidePanel.querySelector(`[data-card-job="${j.id}"]`);
+        if (card) {
+          card.classList.add('sc-jc-flash');
+          if (card.previousElementSibling && card.previousElementSibling.matches('.sc-jc')) card.scrollIntoView({ block: 'nearest' });
+        }
+      }
+      return;
+    }
+    if (ev.target.closest('[data-day-all]') && view.selected) {
+      selectDate(view.selected, { popup: true });
       return;
     }
 
