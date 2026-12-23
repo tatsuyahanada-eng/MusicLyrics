@@ -1189,11 +1189,11 @@ function jobBarHtml(j, dateKey, slotId, conflicts, style, extraCls) {
   if (rgb) {
     if (j.status === 'tentative') {
       const textColor = relativeLuminance(rgb) > 0.6 ? '#3a2a06' : customHex;
-      colorStyle = `background:${tintWithWhite(rgb, 0.22)};border-color:${customHex};color:${textColor};--vbar-c:${customHex};`;
+      colorStyle = `background-color:${tintWithWhite(rgb, 0.22)};border-color:${customHex};color:${textColor};--vbar-c:${customHex};`;
       cls.push('sc-vbar-custom-t');   // ダークのときは、地の色と混ぜた暗い背景にする
     } else {
       const textColor = relativeLuminance(rgb) > 0.55 ? '#1f2937' : '#fff';
-      colorStyle = `background:${customHex};color:${textColor};`;
+      colorStyle = `background-color:${customHex};color:${textColor};--vbar-c:${customHex};`;
     }
   }
 
