@@ -222,6 +222,53 @@ function timeToAxis(min) {
   return SLOTS.length;
 }
 
+/* ---- 1時間単位の目盛り ---- */
+
+/**
+ * 列ごとの時間の範囲（列の左端〜右端の時刻）。各列の中は1時間ずつ等分されている。
+ *   早朝 5:00〜9:00（4時間）／AM 9〜12／P1 12〜15／P2 15〜18／夜間 18〜23（5時間）
+ */
+function slotColRange(i) {
+  const s = SLOTS[i];
+  const start = toMinutes(s.start);
+  const end = SLOTS[i + 1] ? toMinutes(SLOTS[i + 1].start) : toMinutes(s.end);
+  return { start: start, end: end, hours: Math.max(1, Math.round((end - start) / 60)) };
+}
+
+/** 枠のマスの中で、横の位置（clientX）にあたる時刻（分） */
+function minutesAtCellX(cell, clientX) {
+  const i = SLOTS.findIndex((s2) => s2.id === (cell && cell.dataset.slot));
+  if (i < 0) return null;
+  const r = cell.getBoundingClientRect();
+  if (!r.width) return null;
+  const f = Math.min(0.9999, Math.max(0, (clientX - r.left) / r.width));
+  const cr = slotColRange(i);
+  return cr.start + f * (cr.end - cr.start);
+}
+
+function hourFloor(min) { return Math.floor(min / 60) * 60; }
+
+/** 時刻（分）を、時間帯の列ぜんぶを100としたときの左からの位置（%）に直す */
+function timeToPct(min) {
+  return timeToAxis(min) / SLOTS.length * 100;
+}
+
+/** その日の予定バーのうち、画面上の点（x, y）に掛かっているもの（指の太さ分だけ少し広めに見る） */
+function barAtPoint(dateKey, x, y) {
+  const pad = 3;
+  let best = null;
+  let bestDist = Infinity;
+  elCalendar.querySelectorAll('.sc-vbar').forEach((bar) => {
+    if (bar.dataset.date !== dateKey) return;
+    const b = bar.getBoundingClientRect();
+    if (x < b.left - pad || x > b.right + pad || y < b.top - pad || y > b.bottom + pad) return;
+    const d = Math.abs(x - (b.left + b.right) / 2);
+    if (d < bestDist) { bestDist = d; best = bar; }
+  });
+  if (!best) return null;
+  return state.jobs.find((j) => j.id === best.dataset.job) || null;
+}
+
 /** いまの「枠ごとの棒」として描いたときに、その予定が占める横の範囲（重なって見えるかの判定用） */
 function jobSlotRange(job) {
   const pid = job.allDay ? SLOTS[0].id : primarySlotId(job);
@@ -254,13 +301,16 @@ function jobTimeRange(job, fallback) {
  *   lanes  … 重なって見える予定の集まり。時刻に合わせて横に並べ、時間が本当に重なるものだけ段を分ける
  */
 function layoutDayBars(dayJobs) {
+  // 予定はすべて、実際の時刻どおりの位置・長さで描く（1時間単位で読めるように）。
+  // 時間が重なる予定どうしはひとまとまりにして、段を分けて上下に並べる
   const items = [];
   dayJobs.forEach((j) => {
-    const r = jobSlotRange(j);
-    if (r) items.push({ job: j, pid: r.pid, x0: r.x0, x1: r.x1 });
+    const pid = j.allDay ? SLOTS[0].id : primarySlotId(j);
+    if (!pid) return;
+    const r = jobTimeRange(j, { x0: 0, x1: SLOTS.length });
+    items.push({ job: j, pid: pid, x0: r.x0, x1: r.x1 });
   });
 
-  // 見た目が重なるものどうしを、ひとまとまりにする
   const groups = [];
   items.slice().sort((a, b) => a.x0 - b.x0).forEach((it) => {
     const hit = groups.filter((g) => g.some((o) => it.x0 < o.x1 - 1e-6 && o.x0 < it.x1 - 1e-6));
@@ -273,10 +323,8 @@ function layoutDayBars(dayJobs) {
   });
 
   return groups.map((g) => {
-    if (g.length === 1) return { type: 'single', item: g[0] };
-    const bars = g.map((it) => Object.assign({ job: it.job, pid: it.pid }, jobTimeRange(it.job, it)))
+    const bars = g.map((it) => ({ job: it.job, pid: it.pid, x0: it.x0, x1: it.x1 }))
       .sort((a, b) => (a.x0 - b.x0) || (b.x1 - a.x1));
-    // 時間が重ならないものは同じ段に横並び。重なるものだけ次の段へ
     const laneEnds = [];
     bars.forEach((b) => {
       let lane = laneEnds.findIndex((end) => end <= b.x0 + 1e-6);
@@ -460,6 +508,7 @@ const view = {
   month: now.getMonth(),   // 0-11
   selected: null,          // 'YYYY-MM-DD'
   slot: null,              // 選択中の時間帯ID（日付ラベルを選んだときは null）
+  hour: null,              // 枠の中で押した「時」（分。空いている時間を押して登録するときの開始時刻）
   formOpen: false,         // 登録フォームを開いているか（空いている枠をタップで開く）
   popup: false,            // スマホで、内容を下からのシートで見せるか
   paint: null,             // null | 'available' | 'off' | 'clear' | 'multi'
@@ -982,8 +1031,18 @@ function renderCalendar() {
 
   const head = '<div class="sc-vrow sc-vhead">'
     + '<div class="sc-vdate-head">日付</div>'
-    + SLOTS.map((s2) => `<div class="sc-vslot-head">${escapeHtml(s2.name)}`
-        + `<span class="sc-vslot-time">${s2.start}〜${s2.end}</span></div>`).join('')
+    + SLOTS.map((s2, i) => {
+      // 枠の名前の下に、1時間ごとの目盛り（時）を並べる
+      const cr = slotColRange(i);
+      const ticks = [];
+      for (let k = 0; k < cr.hours; k++) {
+        ticks.push(`<span class="sc-vruler-tick" style="left:${(k / cr.hours * 100).toFixed(3)}%">${cr.start / 60 + k}</span>`);
+      }
+      return `<div class="sc-vslot-head" style="--h:${cr.hours}">`
+        + `<span class="sc-vslot-name">${escapeHtml(s2.name)}</span>`
+        + `<span class="sc-vslot-time">${s2.start}〜${s2.end}</span>`
+        + `<span class="sc-vruler" aria-hidden="true">${ticks.join('')}</span></div>`;
+    }).join('')
     + '</div>';
 
   const rows = [];
@@ -1041,7 +1100,7 @@ function renderCalendar() {
         + (list.length ? ' ' + list.map((j) => jobHeading(j)).join('、') : ' 空き');
 
       return `<button type="button" class="${cls.join(' ')}" data-date="${key}" data-slot="${slot.id}"`
-        + ` data-pick="${pick}" aria-label="${escapeHtml(label)}">`
+        + ` data-pick="${pick}" style="--h:${slotColRange(SLOTS.indexOf(slot)).hours}" aria-label="${escapeHtml(label)}">`
         + (list.length ? '' : '<span class="sc-vcell-empty"></span>')
         + (view.multi.has(pick) ? '<span class="sc-vcell-check">✓</span>' : '')
         + `</button>`;
@@ -1051,17 +1110,11 @@ function renderCalendar() {
     // 同じ時間帯に複数の予定が重なって見えるときは、時刻に合わせて横に並べる
     const total5 = SLOTS.length;
     const bars = layoutDayBars(dayJobs).map((g) => {
-      if (g.type === 'single') {
-        const idx = SLOTS.findIndex((s2) => s2.id === g.item.pid);
-        if (idx < 0) return '';
-        const col = idx + 2;   // 1列目は日付列
-        return jobBarHtml(g.item.job, key, g.item.pid, conflicts, jobBarPlacementStyle(g.item.job, g.item.pid, col));
-      }
       const inner = g.bars.map((b) => {
         const left = (b.x0 / total5 * 100).toFixed(3);
         const right = ((total5 - b.x1) / total5 * 100).toFixed(3);
         const style = `grid-row:${b.lane};grid-column:1;margin-left:calc(${left}% + 1px);margin-right:calc(${right}% + 1px);`;
-        return jobBarHtml(b.job, key, b.pid, conflicts, style, (b.x1 - b.x0) < 0.6 ? 'sc-vbar-narrow' : '');
+        return jobBarHtml(b.job, key, b.pid, conflicts, style, (b.x1 - b.x0) < 0.45 ? 'sc-vbar-narrow' : '');
       }).join('');
       return `<div class="sc-vbar-lanes${g.lanes > 1 ? ' sc-vbar-lanes-multi' : ''}" data-date="${key}"`
         + ` style="grid-template-rows:repeat(${g.lanes}, minmax(0, 1fr));--sc-lanes:${g.lanes};">${inner}</div>`;
@@ -1073,10 +1126,27 @@ function renderCalendar() {
     // 休み希望の日は、枠まで含めて行ごと赤くする
     if (wish === WISH_OFF) rcls.push('sc-vrow-off');
     if (key === today) rcls.push('sc-vrow-today');
-    rows.push(`<div class="${rcls.join(' ')}">${dateCell}${cells}${bars}</div>`);
+    // 今日の行には、いまの時刻の線を引く
+    const nowLine = key === today ? '<div class="sc-vnow" id="nowLine" aria-hidden="true"></div>' : '';
+    rows.push(`<div class="${rcls.join(' ')}">${dateCell}${cells}${bars}${nowLine}</div>`);
   }
 
   elCalendar.innerHTML = head + rows.join('');
+  updateNowLine();
+}
+
+/** 今日の行の「いまの時刻」の線を、時刻に合わせて動かす（5:00〜23:00の間だけ出す） */
+function updateNowLine() {
+  const el = $('nowLine');
+  if (!el) return;
+  const d = new Date();
+  const min = d.getHours() * 60 + d.getMinutes();
+  const first = toMinutes(SLOTS[0].start);
+  const last = slotColRange(SLOTS.length - 1).end;
+  if (min < first || min > last) { el.hidden = true; return; }
+  el.hidden = false;
+  el.style.marginLeft = `calc(${timeToPct(min).toFixed(3)}% - 1px)`;
+  el.dataset.time = fromMinutes(min);
 }
 
 /** '#rrggbb' → {r,g,b}（不正な値はnull） */
@@ -1476,45 +1546,7 @@ function renderSidePanel() {
   const slot = view.slot ? slotById(view.slot) : null;
   const dayJobs = slot ? jobsInSlot(key, slot.id) : jobsOn(key);
 
-  const cards = dayJobs.map((j) => {
-    const tentative = j.status === 'tentative';
-    const cls = ['sc-job-card'];
-    cls.push(tentative ? 'sc-job-card-tentative' : 'sc-job-card-confirmed');
-    if (conflicts.has(j.id)) cls.push('sc-job-card-conflict');
-    const time = j.allDay ? '終日' : `${j.start}〜${j.end}`;
-    const meta = [j.client, j.storeName, j.place].filter(Boolean).map(escapeHtml).join(' / ');
-    const gcalUrl = googleCalendarUrl(j);
-    const others = findConflicts(j, null);
-    const warn = others.length
-      ? `<p class="sc-job-warn">⚠ ${others.map((c) => (c.type === 'overlap' ? '時間が重複' : '移動時間が不足') + '：' + formatDate(c.job.date) + ' ' + escapeHtml(jobHeading(c.job))).join(' / ')}</p>`
-      : '';
-    const visitLines = jobVisits(j).map((addr) => {
-      const icons = `<a class="sc-map-icon" href="${escapeHtml(mapUrl('google', addr))}" target="_blank" rel="noopener" title="Googleマップで開く">🗺️</a>` +
-        `<a class="sc-map-icon" href="${escapeHtml(mapUrl('yahoo', addr))}" target="_blank" rel="noopener" title="Yahoo!地図で開く">📍</a>`;
-      return `<div class="sc-job-visit"><p class="sc-job-meta">📍 ${escapeHtml(addr)}</p>${icons}</div>`;
-    }).join('');
-    return `<div class="${cls.join(' ')}">
-      <div class="sc-job-card-top">
-        <span class="sc-job-status">${tentative ? '仮出勤' : '確定'}</span>
-        <span class="sc-job-time">${escapeHtml(time)}</span>
-        <span class="sc-job-title">${escapeHtml(jobHeading(j))}</span>
-      </div>
-      ${jobSubLabel(j) ? `<p class="sc-job-meta sc-job-proj">案件：${escapeHtml(jobSubLabel(j))}</p>` : ''}
-      ${j.workType ? `<p class="sc-job-meta"><span class="sc-worktype-tag">${escapeHtml(j.workType)}</span></p>` : ''}
-      ${meta ? `<p class="sc-job-meta">${meta}</p>` : ''}
-      ${visitLines}
-      ${j.note ? `<p class="sc-job-meta sc-job-note">📝 ${escapeHtml(j.note)}</p>` : ''}
-      ${warn}
-      ${jobRoutinesHtml(j)}
-      <div class="sc-job-actions">
-        ${tentative ? `<button type="button" class="sc-btn sc-btn-sm sc-btn-confirm" data-confirm="${j.id}">✓ 確定にする</button>` : ''}
-        ${gcalUrl ? `<a class="sc-btn sc-btn-sm sc-btn-outline" href="${escapeHtml(gcalUrl)}" target="_blank" rel="noopener">📆 追加</a>` : ''}
-        <button type="button" class="sc-btn sc-btn-sm sc-btn-outline" data-edit="${j.id}">編集</button>
-        <button type="button" class="sc-btn sc-btn-sm sc-btn-outline" data-dup="${j.id}">複製</button>
-        <button type="button" class="sc-btn sc-btn-sm sc-btn-outline sc-btn-danger" data-del="${j.id}">削除</button>
-      </div>
-    </div>`;
-  }).join('');
+  const cards = dayJobs.map((j) => jobCardHtml(j, conflicts)).join('');
 
   const f = view.form || blankForm();
 
@@ -1556,7 +1588,7 @@ function renderSidePanel() {
     <div class="sc-side-block">
       <button type="button" id="openForm" class="sc-btn sc-btn-block">＋ ${slot ? 'この枠' : 'この日'}に予定を登録</button>
       <p class="sc-hint" style="margin-top:6px">
-        空いている枠をタップすると、すぐに登録画面が開きます。予定のある枠を長押し（パソコンはドラッグ）してずらすと、日付や時間帯を移せます。枠を長押しして離す（パソコンはShift＋クリック）と、複数の枠をまとめて登録・変更できます。
+        空いている時間をタップすると、その時刻から登録画面が開きます（上の目盛りが1時間ごと）。予定の棒を長押し（パソコンはドラッグ）してずらすと、1時間単位で日付や時刻を移せます。枠を長押しして離す（パソコンはShift＋クリック）と、複数の枠をまとめて登録・変更できます。
       </p>
     </div>`;
     // 枠を選んだときは予定の内容を先に、日付を選んだときは希望の設定を先に出す
@@ -1564,6 +1596,89 @@ function renderSidePanel() {
   }
 
   updateFormAlert();
+}
+
+/** 「2時間」「1時間30分」 */
+function durationLabel(j) {
+  if (j.allDay) return '終日';
+  const min = Math.round(jobDuration(j) * 60);
+  if (!(min > 0)) return '';
+  const h = Math.floor(min / 60);
+  const m = min % 60;
+  return (h ? `${h}時間` : '') + (m ? `${m}分` : '');
+}
+
+/** 1日の流れ（5:00〜23:00）の中で、その予定がどこにあるかを示す細い帯 */
+function jobDayTrackHtml(j) {
+  let x0 = 0, x1 = 100;
+  if (!j.allDay) {
+    const r = jobTimeRange(j, { x0: 0, x1: SLOTS.length });
+    x0 = r.x0 / SLOTS.length * 100;
+    x1 = r.x1 / SLOTS.length * 100;
+  }
+  const marks = SLOTS.map((s2, i) => `<span class="sc-jc-track-mark" style="left:${(i / SLOTS.length * 100).toFixed(2)}%">`
+    + `<b>${s2.name}</b><i>${slotColRange(i).start / 60}</i></span>`).join('')
+    + `<span class="sc-jc-track-mark sc-jc-track-last" style="left:100%"><i>${slotColRange(SLOTS.length - 1).end / 60}</i></span>`;
+  return `<div class="sc-jc-track" aria-hidden="true">
+      <div class="sc-jc-track-bar"><span class="sc-jc-track-fill" style="left:${x0.toFixed(2)}%;width:${Math.max(1.5, x1 - x0).toFixed(2)}%"></span></div>
+      <div class="sc-jc-track-marks">${marks}</div>
+    </div>`;
+}
+
+/** 日付・枠を選んだときに出す、登録済みの予定のカード */
+function jobCardHtml(j, conflicts) {
+  const tentative = j.status === 'tentative';
+  const cls = ['sc-jc', tentative ? 'sc-jc-tentative' : 'sc-jc-confirmed'];
+  if (conflicts.has(j.id)) cls.push('sc-jc-conflict');
+  const gcalUrl = googleCalendarUrl(j);
+  const others = findConflicts(j, null);
+  const warn = others.length
+    ? `<p class="sc-jc-warn">⚠ ${others.map((c) => (c.type === 'overlap' ? '時間が重複' : '移動時間が不足') + '：' + formatDate(c.job.date) + ' ' + escapeHtml(jobHeading(c.job))).join(' / ')}</p>`
+    : '';
+  const projColor = state.settings.projectColors[j.title] || '';
+  const proj = jobSubLabel(j) || ((j.subject || '').trim() ? '' : '');
+  const shop = [j.client, j.storeName, j.place].filter(Boolean).map(escapeHtml).join('<i class="sc-jc-sep" aria-hidden="true"></i>');
+  const visits = jobVisits(j);
+  const rows = [];
+  if (shop) rows.push(`<div><dt>店舗</dt><dd>${shop}</dd></div>`);
+  visits.forEach((addr, i) => {
+    rows.push(`<div><dt>${visits.length > 1 ? '住所' + (i + 1) : '住所'}</dt><dd><span class="sc-jc-addr">${escapeHtml(addr)}</span>
+      <span class="sc-jc-maps">
+        <a class="sc-jc-map" href="${escapeHtml(mapUrl('google', addr))}" target="_blank" rel="noopener">Googleマップ</a>
+        <a class="sc-jc-map" href="${escapeHtml(mapUrl('yahoo', addr))}" target="_blank" rel="noopener">Yahoo!地図</a>
+      </span></dd></div>`);
+  });
+  const start = j.allDay ? '終日' : shortTime(j.start);
+  const end = j.allDay ? '' : `〜${shortTime(j.end)}`;
+  return `<article class="${cls.join(' ')}">
+    <div class="sc-jc-head">
+      <div class="sc-jc-when">
+        <span class="sc-jc-start">${escapeHtml(start)}</span>
+        ${end ? `<span class="sc-jc-end">${escapeHtml(end)}</span>` : ''}
+        ${!j.allDay && durationLabel(j) ? `<span class="sc-jc-dur">${escapeHtml(durationLabel(j))}</span>` : ''}
+      </div>
+      <div class="sc-jc-main">
+        <div class="sc-jc-badges">
+          <span class="sc-jc-status">${tentative ? '仮出勤' : '確定'}</span>
+          ${j.workType ? `<span class="sc-jc-work">${escapeHtml(j.workType)}</span>` : ''}
+        </div>
+        <h4 class="sc-jc-title">${escapeHtml(jobHeading(j))}</h4>
+        ${proj ? `<p class="sc-jc-proj"><i class="sc-jc-dot"${projColor ? ` style="background:${escapeHtml(projColor)}"` : ''}></i>${escapeHtml(proj)}</p>` : ''}
+      </div>
+    </div>
+    ${jobDayTrackHtml(j)}
+    ${rows.length ? `<dl class="sc-jc-info">${rows.join('')}</dl>` : ''}
+    ${j.note ? `<div class="sc-jc-note"><span class="sc-jc-note-label">メモ</span><p>${escapeHtml(j.note)}</p></div>` : ''}
+    ${warn}
+    ${jobRoutinesHtml(j)}
+    <div class="sc-jc-actions">
+      ${tentative ? `<button type="button" class="sc-jc-btn sc-jc-btn-confirm" data-confirm="${j.id}">✓ 確定にする</button>` : ''}
+      <button type="button" class="sc-jc-btn sc-jc-btn-main" data-edit="${j.id}">編集</button>
+      <button type="button" class="sc-jc-btn" data-dup="${j.id}">複製</button>
+      ${gcalUrl ? `<a class="sc-jc-btn" href="${escapeHtml(gcalUrl)}" target="_blank" rel="noopener">Googleカレンダー</a>` : ''}
+      <button type="button" class="sc-jc-btn sc-jc-btn-del" data-del="${j.id}">削除</button>
+    </div>
+  </article>`;
 }
 
 function renderStats() {
@@ -3099,11 +3214,19 @@ function googleCalendarUrl(job) {
 
 function blankForm() {
   const slot = view.slot ? slotById(view.slot) : null;
+  let start = slot ? slot.start : state.settings.defStart;
+  let end = slot ? slot.end : state.settings.defEnd;
+  // 枠の中の空いている時間を押したときは、その時から枠の終わりまで（最低1時間）
+  if (slot && typeof view.hour === 'number') {
+    const h = view.hour;
+    start = fromMinutes(h);
+    end = fromMinutes(Math.min(1439, Math.max(toMinutes(slot.end), h + 60)));
+  }
   return {
     date: view.selected || todayKey(),
     subject: '', titleSel: '', titleFree: '', workType: '', status: 'confirmed', allDay: false,
-    start: slot ? slot.start : state.settings.defStart,
-    end: slot ? slot.end : state.settings.defEnd,
+    start: start,
+    end: end,
     clientSel: '', clientFree: '', storeName: '', place: '', address: '', extraAddresses: [], note: '',
     useSlotTime: true,   // まとめて登録で、選んだ枠それぞれの時間帯を使うか
   };
@@ -5339,7 +5462,7 @@ function moveMonth(delta) {
 }
 
 const PAINT_HINTS = {
-  none: '枠をタップすると、空いている枠はすぐに登録画面、予定がある枠はその内容（編集・確定・削除）が開きます。日付をタップすると、その日の内容と希望の設定が開きます。枠を長押し（パソコンはShift＋クリックかドラッグ）すると、複数の枠をまとめて登録・変更できます。予定のある枠を長押し（パソコンはドラッグ）して別の枠までずらすと、その予定の日付や時間帯を移せます（直後なら「元に戻す」で戻せます）。◯稼働可・✕休み希望は、左端の日付をタップ（ドラッグ）して設定します。スマホでは右下の「＋」からも追加でき、カレンダーを左右にスワイプすると月を切り替えられます。開いた画面は、下に引っぱるか「戻る」で閉じられます。',
+  none: '枠の中は1時間ごとに点線で区切られています。空いている時間をタップするとその時刻からの登録画面、予定の棒をタップするとその内容（編集・確定・削除）が開きます。日付をタップすると、その日の内容と希望の設定が開きます。枠を長押し（パソコンはShift＋クリックかドラッグ）すると、複数の枠をまとめて登録・変更できます。予定の棒を長押し（パソコンはドラッグ）してずらすと、1時間単位で日付や時刻を移せます（移す先が点線の枠で表示され、直後なら「元に戻す」で戻せます）。◯稼働可・✕休み希望は、左端の日付をタップ（ドラッグ）して設定します。スマホでは右下の「＋」からも追加でき、カレンダーを左右にスワイプすると月を切り替えられます。開いた画面は、下に引っぱるか「戻る」で閉じられます。',
   multi: 'まとめて操作中です。枠をタップで追加・解除できます（パソコンはドラッグ、スマホは長押ししたまま指でなぞると連続で選べます）。日付をタップすると、その日の枠をまとめて選べます。選んだら「登録」か「変更」を押してください。',
   paint: 'まとめて入力中です。日付を1日だけタップすると確認してから登録します。日付の列をドラッグすると、複数日を確認なしで一括設定できます。終わったら「選択のみ」に戻してください。',
 };
@@ -5422,6 +5545,7 @@ function selectDate(key, opts) {
   const wasOpen = elSideAside && elSideAside.classList.contains('sc-side-modal-open');
   view.selected = key;
   view.slot = (opts && opts.slot) || null;
+  view.hour = (opts && typeof opts.hour === 'number') ? opts.hour : null;
   view.formOpen = !!(opts && opts.openForm);
   view.popup = !!(opts && opts.popup);
   view.editingId = null;
@@ -6248,17 +6372,15 @@ let moveDrag = null;   // { origin, date, slotId, jobIds, started, target, touch
  * 時間帯をまたぐときは、枠の標準の開始時刻の差だけ開始・終了を動かす（長さと、枠の中での位置は保つ）。
  * 動かせない（日付をまたいでしまう）ときは null。
  */
-function computeMove(job, fromSlotId, toDate, toSlotId) {
+/** 予定を、日付と時刻（分のずれ）で移したときの変更。日付をまたいでしまう場合は null */
+function computeMove(job, toDate, deltaMin) {
   if (job.allDay) return { date: toDate };
-  const from = slotById(fromSlotId);
-  const to = slotById(toSlotId);
   const s0 = toMinutes(job.start);
   let e0 = toMinutes(job.end);
-  if (!from || !to || s0 === null || e0 === null) return { date: toDate };
+  if (s0 === null || e0 === null) return { date: toDate };
   if (e0 <= s0) e0 += 1440;   // 日をまたぐ勤務
-  const delta = toMinutes(to.start) - toMinutes(from.start);
-  const s = s0 + delta;
-  const e = e0 + delta;
+  const s = s0 + (deltaMin || 0);
+  const e = e0 + (deltaMin || 0);
   if (s < 0 || s >= 1440) return null;
   return { date: toDate, start: fromMinutes(s), end: fromMinutes(e) };
 }
@@ -6274,6 +6396,7 @@ function moveDragVisual(on) {
   if (cal) cal.classList.toggle('sc-calendar-moving', on);
   elCalendar.querySelectorAll('.sc-vbar-lift').forEach((el) => el.classList.remove('sc-vbar-lift'));
   elCalendar.querySelectorAll('.sc-vcell-drop, .sc-vcell-drop-bad').forEach((el) => el.classList.remove('sc-vcell-drop', 'sc-vcell-drop-bad'));
+  elCalendar.querySelectorAll('.sc-move-preview').forEach((el) => el.remove());
   let ghost = $('dragGhost');
   if (!on) { if (ghost) ghost.hidden = true; return; }
   if (!ghost) {
@@ -6289,51 +6412,72 @@ function moveDragVisual(on) {
 
 function startMoveDrag(originPick, touch, x, y, pressX, pressY) {
   const [date, slotId] = originPick.split('|');
-  let jobs = jobsInSlot(date, slotId);
-  if (!jobs.length) return false;
-  // 同じ枠に予定が横に並んでいるときは、押した位置にある予定だけをつかむ
-  if (jobs.length > 1) {
-    const px = pressX === undefined ? x : pressX;
-    const py = pressY === undefined ? y : pressY;
-    const under = jobs.filter((j) => {
-      const bar = Array.from(elCalendar.querySelectorAll('.sc-vbar')).find((el) => el.dataset.job === j.id);
-      if (!bar) return false;
-      const b = bar.getBoundingClientRect();
-      return px >= b.left && px <= b.right && py >= b.top && py <= b.bottom;
-    });
-    if (under.length) jobs = [under[0]];
-  }
-  moveDrag = { origin: originPick, date: date, slotId: slotId, jobIds: jobs.map((j) => j.id), started: false, target: null, touch: !!touch };
+  const px = pressX === undefined ? x : pressX;
+  const py = pressY === undefined ? y : pressY;
+  // 押した位置にある予定バーだけをつかむ（空いている時間を押したときは、つかまない）
+  const job = barAtPoint(date, px, py);
+  if (!job) return false;
+  const cell = elCalendar.querySelector(`[data-pick="${originPick}"]`);
+  const pm = cell ? minutesAtCellX(cell, px) : null;
+  const anchor = pm === null ? toMinutes(job.start) || 0 : hourFloor(pm);
+  moveDrag = { origin: originPick, date: date, slotId: slotId, jobIds: [job.id], anchorMin: anchor,
+    started: false, target: null, targetDate: null, targetSlot: null, targetMin: null, touch: !!touch };
   moveDragVisual(true);
   updateMoveDrag(x, y);
   return true;
 }
 
-/** 指・マウスの位置から、行き先の枠を決めて表示を更新する */
+/** 指・マウスの位置から、行き先（日付と、1時間単位の時刻）を決めて表示を更新する */
 function updateMoveDrag(x, y) {
   if (!moveDrag) return;
   const el = document.elementFromPoint(x, y);
   const cell = el && el.closest ? el.closest('[data-pick]') : null;
   const dateBtn = (!cell && el && el.closest) ? el.closest('[data-role="date"]') : null;
-  // 日付の列に置いたときは、時間帯はそのままで日付だけ移す
-  const target = cell ? cell.dataset.pick : dateBtn ? `${dateBtn.dataset.date}|${moveDrag.slotId}` : null;
-  if (target && target !== moveDrag.origin) moveDrag.started = true;
-  moveDrag.target = target;
+  let tDate = null, tSlot = null, tMin = null;
+  if (cell) {
+    tDate = cell.dataset.date;
+    tSlot = cell.dataset.slot;
+    const m = minutesAtCellX(cell, x);
+    tMin = m === null ? moveDrag.anchorMin : hourFloor(m);
+  } else if (dateBtn) {
+    // 日付の列に置いたときは、時刻はそのままで日付だけ移す
+    tDate = dateBtn.dataset.date;
+    tSlot = moveDrag.slotId;
+    tMin = moveDrag.anchorMin;
+  }
+  const delta = tMin === null ? 0 : tMin - moveDrag.anchorMin;
+  const moved = tDate !== null && (tDate !== moveDrag.date || delta !== 0);
+  if (moved) moveDrag.started = true;
+  moveDrag.target = tDate ? `${tDate}|${tSlot}|${tMin}` : null;
+  moveDrag.targetDate = tDate;
+  moveDrag.targetSlot = tSlot;
+  moveDrag.targetMin = tMin;
 
-  elCalendar.querySelectorAll('.sc-vcell-drop, .sc-vcell-drop-bad').forEach((c) => c.classList.remove('sc-vcell-drop', 'sc-vcell-drop-bad'));
+  elCalendar.querySelectorAll('.sc-move-preview').forEach((p) => p.remove());
   const jobs = state.jobs.filter((j) => moveDrag.jobIds.includes(j.id));
   let text = '';
   let bad = false;
-  if (target && target !== moveDrag.origin && jobs.length) {
-    const [td, ts] = target.split('|');
-    const change = computeMove(jobs[0], moveDrag.slotId, td, ts);
-    bad = jobs.some((j) => !computeMove(j, moveDrag.slotId, td, ts));
+  if (moved && jobs.length) {
+    const change = computeMove(jobs[0], tDate, delta);
+    bad = jobs.some((j) => !computeMove(j, tDate, delta));
     text = bad ? 'ここには移せません' : `→ ${moveLabel(jobs[0], change)}`;
-    const tc = elCalendar.querySelector(`[data-pick="${target}"]`);
-    if (tc) tc.classList.add(bad ? 'sc-vcell-drop-bad' : 'sc-vcell-drop');
+    // 行き先の行に、移したあとの位置を薄い棒で見せる
+    const row = (cell || dateBtn).closest('.sc-vrow');
+    if (row && !bad) {
+      const r = jobTimeRange(Object.assign({}, jobs[0], change), { x0: 0, x1: SLOTS.length });
+      const pv = document.createElement('div');
+      pv.className = 'sc-move-preview';
+      pv.style.marginLeft = `calc(${(r.x0 / SLOTS.length * 100).toFixed(3)}% + 1px)`;
+      pv.style.marginRight = `calc(${((SLOTS.length - r.x1) / SLOTS.length * 100).toFixed(3)}% + 1px)`;
+      pv.textContent = jobs[0].allDay ? '終日' : `${shortTime(change.start)}〜${shortTime(change.end)}`;
+      row.appendChild(pv);
+    } else if (cell && bad) {
+      cell.classList.add('sc-vcell-drop-bad');
+    }
   } else {
-    text = moveDrag.touch ? 'そのまま移したい枠までずらす' : '移したい枠まで動かす';
+    text = moveDrag.touch ? 'そのまま移したい時間までずらす（1時間ずつ）' : '移したい時間まで動かす（1時間ずつ）';
   }
+  elCalendar.querySelectorAll('.sc-vcell-drop-bad').forEach((c) => { if (!(bad && c === cell)) c.classList.remove('sc-vcell-drop-bad'); });
   const ghost = $('dragGhost');
   if (ghost) {
     const title = jobs.length > 1 ? `${jobs.length}件の予定` : jobHeading(jobs[0] || {});
@@ -6357,19 +6501,20 @@ function finishMoveDrag(commit) {
   moveDrag = null;
   moveDragVisual(false);
   if (!md.started) return 'untouched';
-  if (!commit || !md.target || md.target === md.origin) return 'cancelled';
-  const [td, ts] = md.target.split('|');
-  applyMove(md.jobIds, md.slotId, td, ts);
+  if (!commit || !md.targetDate) return 'cancelled';
+  const delta = md.targetMin === null ? 0 : md.targetMin - md.anchorMin;
+  if (md.targetDate === md.date && delta === 0) return 'cancelled';
+  applyMove(md.jobIds, md.targetDate, delta);
   return 'moved';
 }
 
 /** 予定を移す。すぐ反映して、「元に戻す」を出す */
-function applyMove(jobIds, fromSlotId, toDate, toSlotId) {
+function applyMove(jobIds, toDate, deltaMin) {
   const jobs = state.jobs.filter((j) => jobIds.includes(j.id));
   if (!jobs.length) return;
   const changes = {};
   for (let i = 0; i < jobs.length; i++) {
-    const c = computeMove(jobs[i], fromSlotId, toDate, toSlotId);
+    const c = computeMove(jobs[i], toDate, deltaMin);
     if (!c) { toast('その時間帯には移せません（日付をまたいでしまいます）', true); return; }
     changes[jobs[i].id] = c;
   }
@@ -6382,7 +6527,8 @@ function applyMove(jobIds, fromSlotId, toDate, toSlotId) {
   const moved = state.jobs.filter((j) => changes[j.id]);
   const overlap = moved.some((j) => findConflicts(j, j.id).some((c) => c.type === 'overlap' && !changes[c.job.id]));
   view.selected = toDate;
-  view.slot = toSlotId;
+  view.slot = primarySlotId(moved[0]) || null;
+  view.hour = null;
   view.formOpen = false;
   view.popup = false;
   view.editingId = null;
@@ -6392,6 +6538,40 @@ function applyMove(jobIds, fromSlotId, toDate, toSlotId) {
   renderAll();
   const name = moved.length > 1 ? `${moved.length}件の予定` : `「${jobHeading(moved[0])}」`;
   offerUndo(undoSnap, `${name}を ${moveLabel(moved[0], changes[moved[0].id])} に移しました${overlap ? '（⚠ ほかの予定と時間が重なっています）' : ''}`);
+}
+
+/* ---- パソコン：枠の上にマウスを置くと、その1時間を薄く示す ---- */
+function hideHourHover() {
+  const el = $('hourHover');
+  if (el) el.hidden = true;
+}
+
+function updateHourHover(ev) {
+  if (ev.pointerType && ev.pointerType !== 'mouse') return;
+  if (painting || moveDrag || view.paint) { hideHourHover(); return; }
+  const cell = ev.target.closest ? ev.target.closest('[data-pick]') : null;
+  if (!cell || barAtPoint(cell.dataset.date, ev.clientX, ev.clientY)) { hideHourHover(); return; }
+  const i = SLOTS.findIndex((s2) => s2.id === cell.dataset.slot);
+  const m = minutesAtCellX(cell, ev.clientX);
+  if (i < 0 || m === null) { hideHourHover(); return; }
+  const cr = slotColRange(i);
+  const h = hourFloor(m);
+  const r = cell.getBoundingClientRect();
+  let el = $('hourHover');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'hourHover';
+    el.className = 'sc-hour-hover';
+    el.setAttribute('aria-hidden', 'true');
+    document.body.appendChild(el);
+  }
+  const w = r.width * 60 / (cr.end - cr.start);
+  el.style.left = `${r.left + (h - cr.start) / (cr.end - cr.start) * r.width}px`;
+  el.style.top = `${r.top}px`;
+  el.style.width = `${w}px`;
+  el.style.height = `${r.height}px`;
+  el.textContent = `${h / 60}:00`;
+  el.hidden = false;
 }
 
 function clearLongPress() {
@@ -6519,7 +6699,7 @@ function bindEvents() {
         if (!painting) return;
         longPressActive = true;
         if (navigator.vibrate) { try { navigator.vibrate(15); } catch (err) { /* 振動できなくてもよい */ } }
-        // 予定のある枠を長押し → その予定をつかむ（そのままずらすと移動、動かさずに離すと複数選択）
+        // 予定の棒を長押し → その予定をつかむ（そのままずらすと移動、動かさずに離すと複数選択）
         if (!view.paint && startMoveDrag(pick, true, paintStartX, paintStartY)) return;
         // 指を置いたままの枠の要素を作り直すと、そのあとのなぞり操作が届かなくなるため、
         // カレンダー全体は描き直さずに、その枠の見た目とパネルだけを更新する
@@ -6612,6 +6792,10 @@ function bindEvents() {
     if (!dragScrollFrame && dragScrollSpeed()) dragScrollFrame = requestAnimationFrame(dragScrollLoop);
   }, { passive: false });
 
+  elCalendar.addEventListener('pointermove', updateHourHover, { passive: true });
+  elCalendar.addEventListener('pointerleave', hideHourHover);
+  window.addEventListener('scroll', hideHourHover, { passive: true });
+
   // 長押しで出る文字選択・メニューを出さない
   elCalendar.addEventListener('contextmenu', (ev) => {
     if (ev.target.closest('[data-pick]') && (paintIsTouch || longPressActive)) ev.preventDefault();
@@ -6664,8 +6848,16 @@ function bindEvents() {
     if (paintTouched.size === 1 && !isCancel) {
       const pick = Array.from(paintTouched)[0];
       const [d, sid] = pick.split('|');
-      const openForm = !jobsInSlot(d, sid).length;
-      selectDate(d, { slot: sid, openForm, popup: true });
+      // 予定の棒を押した → その予定の内容。空いている時間を押した → その時からの登録画面
+      const hitJob = barAtPoint(d, paintStartX, paintStartY);
+      const openForm = !hitJob;
+      if (hitJob) {
+        selectDate(d, { slot: primarySlotId(hitJob) || sid, popup: true });
+      } else {
+        const cellEl = elCalendar.querySelector(`[data-pick="${pick}"]`);
+        const m = cellEl ? minutesAtCellX(cellEl, paintStartX) : null;
+        selectDate(d, { slot: sid, openForm: true, popup: true, hour: m === null ? undefined : hourFloor(m) });
+      }
       if (openForm && !isNarrow()) {
         // スマホは自動で入力欄に移るとキーボードや選択肢が急に出てしまうので、パソコンだけにする
         const el = $('fTitle');
@@ -6688,6 +6880,12 @@ function bindEvents() {
   // 「1枠だけ押した」ことになり、そのままその枠が選ばれてしまう。
   // 一定以上指が動いたらスクロール操作とみなし、選択操作を中止する（長押しが成立したあとは除く）。
   window.addEventListener('pointermove', (ev) => {
+    // マウスで予定の棒を押したまま動かしたら、同じ枠の中（1時間ずらす）でもつかむ
+    if (!moveDrag && painting && !paintIsTouch && !view.paint && paintTouched.size === 1
+      && Math.hypot(ev.clientX - paintStartX, ev.clientY - paintStartY) > 6) {
+      const origin = Array.from(paintTouched)[0];
+      if (startMoveDrag(origin, false, ev.clientX, ev.clientY, paintStartX, paintStartY)) { hideHourHover(); return; }
+    }
     if (moveDrag && !moveDrag.touch && painting) {
       dragPoint = { x: ev.clientX, y: ev.clientY };
       updateMoveDrag(ev.clientX, ev.clientY);
@@ -7351,6 +7549,7 @@ function init() {
   bindEvents();
   placeToolbar();
   renderAll();
+  setInterval(updateNowLine, 30000);   // 今日の「いまの時刻」の線を進める
   // スマホで開いたときは、今日の行がすぐ見えるようにする
   if (isNarrow()) requestAnimationFrame(() => { measureSticky(); scrollToTodayIfNeeded(false); });
 

@@ -4,12 +4,12 @@
    予定データの同期（sync.php）は常に通信を行い、キャッシュしない。
    ============================================================ */
 
-const CACHE = 'task-scheduler-v60';
+const CACHE = 'task-scheduler-v61';
 
 const ASSETS = [
   './schedule.html',
-  './schedule.css?v=60',
-  './schedule.js?v=60',
+  './schedule.css?v=61',
+  './schedule.js?v=61',
   './manifest.webmanifest',
   './icons/icon-192.png',
   './icons/icon-512.png',
