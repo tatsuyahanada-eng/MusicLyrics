@@ -1734,9 +1734,13 @@ body.sc-auth-locked > *:not(.sc-auth-overlay):not(.sc-confirm-overlay):not(.sc-t
 .sc-vcell-past { background: color-mix(in srgb, var(--sc-surface-2) 35%, transparent); }
 .sc-vrow-sun { background: #fffafb; }
 .sc-vrow-sat { background: #f8fbff; }
-/* 休み希望の日：行全体のピンクをやめ、淡い斜線に */
+/* 休み希望の日：斜線をやめ、なめらかな赤のグラデーションと上下の細い線で示す */
 .sc-vrow-off {
-  background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--sc-off) 13%, transparent) 0 6px, transparent 6px 13px), color-mix(in srgb, var(--sc-off) 9%, #fff);
+  background: linear-gradient(90deg,
+    color-mix(in srgb, var(--sc-off) 15%, #fff) 0%,
+    color-mix(in srgb, var(--sc-off) 8%, #fff) 55%,
+    color-mix(in srgb, var(--sc-off) 11%, #fff) 100%);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--sc-off) 20%, transparent), inset 0 -1px 0 color-mix(in srgb, var(--sc-off) 20%, transparent);
   border-bottom-color: var(--sc-grid);
 }
 .sc-vrow-off .sc-vcell { border-left-color: var(--sc-grid-strong); }
@@ -1752,7 +1756,8 @@ body.sc-auth-locked > *:not(.sc-auth-overlay):not(.sc-confirm-overlay):not(.sc-t
 .sc-vdate-past { opacity: 1; }
 .sc-vdate-past .sc-vdate-num, .sc-vdate-past .sc-vdate-wd { opacity: 0.5; }
 .sc-vdate-available, .sc-vdate-empty { background: color-mix(in srgb, var(--sc-surface-2) 40%, var(--sc-surface)); }
-.sc-vdate-off { background: color-mix(in srgb, var(--sc-off) 15%, var(--sc-surface)); box-shadow: none; }
+.sc-vdate-off { background: linear-gradient(160deg, color-mix(in srgb, var(--sc-off) 22%, var(--sc-surface)), color-mix(in srgb, var(--sc-off) 13%, var(--sc-surface))); box-shadow: none; }
+.sc-vdate-off .sc-vdate-num { color: var(--sc-off-text); }
 .sc-vdate.sc-vdate-today { background: linear-gradient(135deg, var(--sc-primary), color-mix(in srgb, var(--sc-primary) 70%, #60a5fa)); }
 /* 希望の印：細い大きな◯をやめ、小さな丸い印に */
 .sc-vdate .sc-mark-available, .sc-vdate .sc-mark-off {
@@ -3550,12 +3555,12 @@ body:not(.sc-has-routines) .sc-legend-rt { display: none; }
   :root[data-theme="dark"] .sc-vhead { background: linear-gradient(180deg, #0d1f28 0%, #071319 100%); }
   :root[data-theme="dark"] .sc-vrow-sun { background: rgba(255, 107, 125, 0.03); }
   :root[data-theme="dark"] .sc-vrow-sat { background: rgba(108, 184, 255, 0.03); }
-  :root[data-theme="dark"] .sc-vrow-off { background: repeating-linear-gradient(135deg, rgba(255, 51, 88, 0.12) 0 6px, transparent 6px 13px), rgba(255, 51, 88, 0.07); }
+  :root[data-theme="dark"] .sc-vrow-off { background: linear-gradient(90deg, rgba(255, 51, 88, 0.17) 0%, rgba(255, 51, 88, 0.07) 55%, rgba(255, 51, 88, 0.11) 100%); box-shadow: inset 0 1px 0 rgba(255, 51, 88, 0.24), inset 0 -1px 0 rgba(255, 51, 88, 0.24); }
   :root[data-theme="dark"] .sc-vrow-today { background: rgba(255, 51, 88, 0.05); box-shadow: inset 0 0 0 1.5px #ff3358, 0 0 18px rgba(255, 51, 88, 0.18); }
   :root[data-theme="dark"] .sc-vdate,
   :root[data-theme="dark"] .sc-vdate-available,
   :root[data-theme="dark"] .sc-vdate-empty { background: rgba(255, 255, 255, 0.018); }
-  :root[data-theme="dark"] .sc-vdate-off { background: rgba(255, 51, 88, 0.14); }
+  :root[data-theme="dark"] .sc-vdate-off { background: linear-gradient(160deg, rgba(255, 51, 88, 0.26), rgba(255, 51, 88, 0.12)); }
   :root[data-theme="dark"] .sc-vdate.sc-vdate-today { background: linear-gradient(135deg, #ff3358, #c81e45); }
   :root[data-theme="dark"] .sc-vdate .sc-mark-off { background: #ff3358; box-shadow: 0 0 6px rgba(255, 51, 88, 0.6); }
   :root[data-theme="dark"] .sc-vbar { background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.12) 0%, rgba(255, 255, 255, 0) 50%, rgba(0, 0, 0, 0.1) 100%); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 0 12px -2px color-mix(in srgb, var(--vbar-c, #3ee0d8) 45%, transparent), 0 2px 6px rgba(0, 0, 0, 0.4); }
