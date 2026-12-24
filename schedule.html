@@ -23,7 +23,7 @@
       } catch (e) { document.documentElement.setAttribute('data-theme', 'light'); }
     })();
   </script>
-  <link rel="stylesheet" href="schedule.css?v=68">
+  <link rel="stylesheet" href="schedule.css?v=69">
 </head>
 <body class="sc-body">
 
@@ -111,6 +111,7 @@
         <div class="sc-toolbar-head">
           <span class="sc-toolbar-label">操作モード</span>
           <button type="button" id="voiceBtn" class="sc-voice-pill" title="音声で予定を登録">🎤 音声で登録</button>
+          <button type="button" id="shiftToggle" class="sc-shift-toggle" aria-pressed="false" hidden title="取り込んだシフトを日付に表示">希</button>
           <button type="button" id="paintHintToggle" class="sc-hint-toggle" aria-expanded="false" aria-controls="paintHint" title="操作方法の説明を表示">？</button>
         </div>
         <div class="sc-paint-tabs" role="group" aria-label="まとめて入力モード">
@@ -340,6 +341,11 @@
         </div>
         <p class="sc-hint" style="margin-top:6px">この端末だけの設定です。「端末に合わせる」は、スマホ・パソコンのダークモードに合わせて切り替わります。印刷・PDFはいつもライトの配色で出ます。</p>
       </div>
+
+      <details class="sc-settings-block" id="shiftBlock">
+        <summary>👥 シフト表（取り込んだ勤務表）</summary>
+        <div id="shiftPanel" class="sc-shift-panel"></div>
+      </details>
 
       <details class="sc-settings-block" id="syncBlock">
         <summary>👤 アカウントとデータ共有（データベースに保存）</summary>
@@ -657,6 +663,6 @@
     </div>
   </div>
 
-  <script src="schedule.js?v=68"></script>
+  <script src="schedule.js?v=69"></script>
 </body>
 </html>

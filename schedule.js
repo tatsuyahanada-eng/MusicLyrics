@@ -477,6 +477,59 @@ const EPOCH0 = '1970-01-01T00:00:00.000Z';
 /** 削除の記録を残しておく期間（これを過ぎたら捨てる） */
 const TOMBSTONE_DAYS = 180;
 
+/**
+ * 取り込んだシフト表（勤務表の写真から読み取ったもの）。
+ * row は1日〜末日を1文字ずつ並べたもの（「日」＝日勤、「−」＝勤務なし）。
+ * 一度取り込んだら shiftImported に記録し、消したあとに勝手に戻らないようにする。
+ */
+const SHIFT_IMPORTS = [
+  {
+    key: 'hanada-nozomi|2027-01', person: 'hanada-nozomi', name: '花田 希', short: '希',
+    month: '2027-01', source: 'ASPARK越谷 勤務表（1月）',
+    row: '−−日日日日日−日−日日日日日−−日日−日日−−日日日日−日日',
+  },
+];
+const SHIFT_LABELS = { '日': '日勤', '早': '早番', '遅': '遅番', '夜': '夜勤' };
+const SHIFT_SHOW_STORE = 'ms-schedule-show-shifts';
+
+/** まだ取り込んでいないシフト表を設定に入れる（どの端末でも同じ内容になるので、更新時刻は変えない） */
+function applyShiftImports(settings) {
+  if (!Array.isArray(settings.shiftPeople)) settings.shiftPeople = [];
+  if (!Array.isArray(settings.shiftImported)) settings.shiftImported = [];
+  SHIFT_IMPORTS.forEach((imp) => {
+    if (settings.shiftImported.includes(imp.key)) return;
+    let person = settings.shiftPeople.find((x) => x && x.id === imp.person);
+    if (!person) {
+      person = { id: imp.person, name: imp.name, short: imp.short, months: {} };
+      settings.shiftPeople.push(person);
+    }
+    if (!person.months || typeof person.months !== 'object') person.months = {};
+    person.months[imp.month] = { row: imp.row, source: imp.source };
+    settings.shiftImported.push(imp.key);
+  });
+  return settings;
+}
+
+/** その日のシフト（[{ person, code, label }]）。勤務のない日・取り込んでいない月は含めない */
+function shiftsOn(key) {
+  const out = [];
+  (state.settings.shiftPeople || []).forEach((person) => {
+    const m = person && person.months && person.months[key.slice(0, 7)];
+    if (!m || typeof m.row !== 'string') return;
+    const code = Array.from(m.row)[Number(key.slice(8, 10)) - 1] || '';
+    if (SHIFT_LABELS[code]) out.push({ person: person, code: code, label: SHIFT_LABELS[code] });
+  });
+  return out;
+}
+
+/** カレンダーにシフトのバッジを出すか（この端末だけの設定。はじめは隠しておく） */
+function shiftShown() {
+  try { return localStorage.getItem(SHIFT_SHOW_STORE) === '1'; } catch (err) { return false; }
+}
+function setShiftShown(on) {
+  try { localStorage.setItem(SHIFT_SHOW_STORE, on ? '1' : '0'); } catch (err) { /* 保存できなくても表示は切り替える */ }
+}
+
 function defaultState() {
   return {
     version: 2,
@@ -486,6 +539,8 @@ function defaultState() {
       projectCalendar: {},                 // 案件ごとのGoogleカレンダー登録内容のカスタマイズ
       projectColors: {},                   // 案件ごとのカレンダーのバーの色（未設定なら既定の色）
       notify: { enabled: false, leadMinutes: 0 },   // 予定の時間の通知（この画面を開いている間だけ）
+      shiftPeople: [],                     // 取り込んだシフト表（[{ id, name, short, months: { 'YYYY-MM': { row, source } } }]）
+      shiftImported: [],                   // 取り込み済みの記録（消したあとに勝手に戻らないように）
     },
     settingsAt: EPOCH0,
     wishes: {},      // 'YYYY-MM-DD' → 'available' | 'off'
@@ -500,7 +555,14 @@ function defaultState() {
   };
 }
 
-let state = defaultState();
+/** はじめて開いた端末でも、取り込んだシフト表が入った状態にする */
+function freshState() {
+  const st = defaultState();
+  applyShiftImports(st.settings);
+  return st;
+}
+
+let state = freshState();
 
 const now = new Date();
 const view = {
@@ -636,7 +698,7 @@ function normalizeState(parsed) {
 
   return {
     version: 2,
-    settings: Object.assign(base.settings, plainMap(parsed.settings)),
+    settings: applyShiftImports(Object.assign(base.settings, JSON.parse(JSON.stringify(plainMap(parsed.settings))))),
     settingsAt: parsed.settingsAt || EPOCH0,
     wishes: wishes,
     wishMeta: wishMeta,
@@ -987,8 +1049,63 @@ function setJobListOpen(open) {
   if (label) label.textContent = open ? '閉じる ▴' : '表示する ▾';
 }
 
+/** シフト表の設定（取り込んだ月ごとの小さなカレンダーと、表示の切り替え） */
+function renderShifts() {
+  const people = (state.settings.shiftPeople || []).filter((x) => x && x.months && Object.keys(x.months).length);
+  const shown = shiftShown();
+  const toggle = $('shiftToggle');
+  if (toggle) {
+    toggle.hidden = !people.length;
+    toggle.setAttribute('aria-pressed', shown ? 'true' : 'false');
+    toggle.textContent = people.length ? (people[0].short || people[0].name.slice(-1)) : '';
+    toggle.title = shown ? 'シフトのバッジを隠す' : `${people.map((x) => x.name).join('・')}のシフトを日付に表示`;
+  }
+  const box = $('shiftPanel');
+  if (!box) return;
+  if (!people.length) { box.innerHTML = '<p class="sc-empty-note">取り込んだシフト表はありません。</p>'; return; }
+  const today = todayKey();
+  box.innerHTML = `
+    <label class="sc-switch sc-shift-switch">
+      <input type="checkbox" id="shiftShowChk" ${shown ? 'checked' : ''}>
+      <span class="sc-switch-track" aria-hidden="true"></span>
+      <span>カレンダーの日付にバッジを出す<small>この端末だけの設定（はじめは隠しています）</small></span>
+    </label>
+    ${people.map((person) => Object.keys(person.months).sort().map((ym) => {
+      const m = person.months[ym];
+      const row = Array.from(m.row || '');
+      const [y, mo] = ym.split('-').map(Number);
+      const days = daysInMonth(y, mo - 1);
+      const first = new Date(y, mo - 1, 1).getDay();
+      const cells = [];
+      for (let i = 0; i < first; i++) cells.push('<span class="sc-shift-cell sc-shift-blank"></span>');
+      let n = 0;
+      for (let d = 1; d <= days; d++) {
+        const key = `${ym}-${pad2(d)}`;
+        const code = row[d - 1] || '';
+        const on = !!SHIFT_LABELS[code];
+        if (on) n++;
+        const dow = (first + d - 1) % 7;
+        const cls = ['sc-shift-cell'];
+        if (on) cls.push('sc-shift-on');
+        if (dow === 0 || holidayName(key)) cls.push('sc-shift-sun');
+        else if (dow === 6) cls.push('sc-shift-sat');
+        if (key === today) cls.push('sc-shift-today');
+        cells.push(`<button type="button" class="${cls.join(' ')}" data-shift-goto="${key}" title="${escapeHtml(`${mo}/${d} ${on ? SHIFT_LABELS[code] : '勤務なし'}`)}"><b>${d}</b><i>${on ? escapeHtml(code) : ''}</i></button>`);
+      }
+      return `<div class="sc-shift-month">
+        <div class="sc-shift-head">
+          <span class="sc-shift-avatar">${escapeHtml(person.short || person.name.slice(-1))}</span>
+          <span class="sc-shift-name">${escapeHtml(person.name)}<small>${y}年${mo}月${m.source ? `・${escapeHtml(m.source)}` : ''}</small></span>
+          <span class="sc-shift-count">日勤 <b>${n}</b>日</span>
+        </div>
+        <div class="sc-shift-grid">${WD.map((w, i) => `<span class="sc-shift-wd${i === 0 ? ' sc-shift-sun' : i === 6 ? ' sc-shift-sat' : ''}">${w}</span>`).join('')}${cells.join('')}</div>
+      </div>`;
+    }).join('')).join('')}`;
+}
+
 function renderAll() {
   renderMonthNav();
+  renderShifts();
   renderCalendar();
   renderSidePanel();
   renderStats();
@@ -1045,6 +1162,7 @@ function renderCalendar() {
     }).join('')
     + '</div>';
 
+  const showShifts = shiftShown();
   const rows = [];
   for (let d = 1; d <= total; d++) {
     const key = `${view.year}-${pad2(view.month + 1)}-${pad2(d)}`;
@@ -1071,6 +1189,11 @@ function renderCalendar() {
     if (isEmpty) marks.push('<span class="sc-mark-empty">未定</span>');
     const rtMarks = routineDateMarks(key, today);
     if (rtMarks) marks.push(rtMarks);
+    if (showShifts) {
+      shiftsOn(key).forEach((sh) => {
+        marks.push(`<span class="sc-mark-shift" title="${escapeHtml(`${sh.person.name}：${sh.label}`)}">${escapeHtml(sh.person.short || sh.person.name.slice(-1))}</span>`);
+      });
+    }
 
     const dateCell = `<button type="button" class="${dcls.join(' ')}" data-date="${key}" data-role="date"`
       + ` aria-label="${escapeHtml(`${view.month + 1}月${d}日 ${WD[dow]}曜日`)}">`
@@ -1746,6 +1869,7 @@ function dayHeroHtml(key, slot) {
         <span class="sc-day-hero-tag">${tag}</span>
         <span class="sc-day-hero-year">${d.getFullYear()}年</span>
         ${hol ? `<span class="sc-day-hero-chip">🎌 ${escapeHtml(hol)}</span>` : ''}
+        ${shiftShown() ? shiftsOn(key).map((sh) => `<span class="sc-day-hero-chip sc-day-hero-chip-shift">${escapeHtml(sh.person.name)} ${escapeHtml(sh.label)}</span>`).join('') : ''}
         ${wish === WISH_AVAILABLE ? '<span class="sc-day-hero-chip">◯ 稼働可</span>' : wish === WISH_OFF ? '<span class="sc-day-hero-chip sc-day-hero-chip-off">✕ 休み希望</span>' : ''}
       </p>
       <p class="sc-day-hero-title">${title}</p>
@@ -2827,7 +2951,7 @@ async function adoptLocalData() {
   if (owner && owner !== key) {
     // 別のアカウントで使っていた端末。同期できていなかった分は、そのアカウントの控えとして残す
     if (stateHasData()) lsSet(STASH_PREFIX + owner, JSON.stringify(state));
-    state = defaultState();
+    state = freshState();
     refreshAfterStateChange();
   } else if (!owner && stateHasData()) {
     // ログイン方式にする前からこの端末にあった内容。念のため、切り替える前の姿を控えておく
@@ -2843,7 +2967,7 @@ async function adoptLocalData() {
       // 以前の「合言葉」方式でサーバに保存していた内容も、あれば一緒に取り込む
       if (legacyKeyConfigured() && !sync.legacyDone) await importLegacyData(true);
     } else {
-      state = defaultState();
+      state = freshState();
       refreshAfterStateChange();
     }
   }
@@ -2976,7 +3100,7 @@ async function logout() {
   auth.users = null;
   saveAuthCache();
   lsDel(OWNER_STORE);
-  state = defaultState();
+  state = freshState();
   view.selected = null;
   refreshAfterStateChange();
   renderAccount();
@@ -6960,6 +7084,25 @@ function bindEvents() {
   });
 
   // 操作方法の説明は初期状態では畳んでおき、「？」で必要なときだけ開く
+  // 取り込んだシフトのバッジの表示切り替え（ツールバーの丸ボタン・設定のスイッチ）
+  const applyShiftShown = (on) => {
+    setShiftShown(on);
+    renderCalendar();
+    renderSidePanel();
+    renderShifts();
+    toast(on ? 'シフトのバッジを表示しました' : 'シフトのバッジを隠しました');
+  };
+  $('shiftToggle').addEventListener('click', () => applyShiftShown(!shiftShown()));
+  $('shiftPanel').addEventListener('change', (ev) => {
+    if (ev.target.id === 'shiftShowChk') applyShiftShown(ev.target.checked);
+  });
+  $('shiftPanel').addEventListener('click', (ev) => {
+    const el = ev.target.closest('[data-shift-goto]');
+    if (!el) return;
+    selectDate(el.dataset.shiftGoto);
+    document.querySelector('.sc-main').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
+
   const hintToggle = $('paintHintToggle');
   if (hintToggle) {
     hintToggle.addEventListener('click', () => {
@@ -7733,7 +7876,7 @@ function bindEvents() {
         + 'キャンセル：この端末だけ削除する（データベースには残り、次の同期でまた表示されます）');
     }
 
-    state = defaultState();
+    state = freshState();
     view.selected = null;
     view.editingId = null;
     view.confirming = false;

@@ -3804,6 +3804,18 @@ body:not(.sc-has-routines) .sc-legend-rt { display: none; }
   :root[data-theme="dark"] .sc-filter-tabs { background: rgba(0, 0, 0, 0.3); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06); }
   :root[data-theme="dark"] .sc-filter-tab:hover, :root[data-theme="dark"] .sc-todo-filter-tab:hover { background: rgba(255, 51, 88, 0.08); }
   :root[data-theme="dark"] .sc-filter-tab.active, :root[data-theme="dark"] .sc-todo-filter-tab.active { background: linear-gradient(170deg, #ff6d88, #ff3358 50%, #cc173d); color: #fff; box-shadow: 0 0 12px rgba(255, 51, 88, 0.4); }
+  /* 取り込んだシフト */
+  :root[data-theme="dark"] .sc-vdate .sc-mark-shift { background: linear-gradient(150deg, #b69cff, #8b5cf6); color: #120a26; box-shadow: 0 0 8px rgba(182, 156, 255, 0.5); }
+  :root[data-theme="dark"] .sc-shift-toggle { background: transparent; border-color: rgba(182, 156, 255, 0.5); color: #cbb8ff; }
+  :root[data-theme="dark"] .sc-shift-toggle[aria-pressed="true"] { background: linear-gradient(150deg, #b69cff, #8b5cf6); color: #120a26; box-shadow: 0 0 12px rgba(182, 156, 255, 0.45); }
+  :root[data-theme="dark"] .sc-shift-month { background: linear-gradient(180deg, rgba(255, 255, 255, 0.03), rgba(255, 255, 255, 0.012)); border-color: rgba(255, 255, 255, 0.075); }
+  :root[data-theme="dark"] .sc-shift-avatar { background: linear-gradient(150deg, #b69cff, #8b5cf6); color: #120a26; box-shadow: 0 0 12px rgba(182, 156, 255, 0.4); }
+  :root[data-theme="dark"] .sc-shift-count b { color: #cbb8ff; }
+  :root[data-theme="dark"] .sc-shift-cell { background: rgba(255, 255, 255, 0.02); border-color: rgba(255, 255, 255, 0.07); }
+  :root[data-theme="dark"] .sc-shift-blank { background: transparent; border: 0; }
+  :root[data-theme="dark"] .sc-shift-on { background: linear-gradient(150deg, rgba(182, 156, 255, 0.28), rgba(139, 92, 246, 0.16)); border-color: rgba(182, 156, 255, 0.4); }
+  :root[data-theme="dark"] .sc-shift-on i { color: #cbb8ff; }
+  :root[data-theme="dark"] .sc-shift-switch input:checked + .sc-switch-track { background: #8b5cf6; box-shadow: 0 0 10px rgba(182, 156, 255, 0.45); }
 }
 @media screen and (hover: hover) {
   :root[data-theme="dark"] .sc-search-row:hover { background: rgba(255, 51, 88, 0.05); }
@@ -3824,6 +3836,65 @@ body:not(.sc-has-routines) .sc-legend-rt { display: none; }
   :root[data-theme="dark"] .sc-side.sc-side-modal-open .sc-side-inner::before { background: #2f5664; }
   :root[data-theme="dark"] .sc-multibar:not([hidden]) { box-shadow: 0 -6px 18px rgba(0, 0, 0, 0.5); }
 }
+
+/* ---- 取り込んだシフト（花田 希など）：日付の小さなバッジ・表示切り替え・設定の小さなカレンダー ---- */
+.sc-vdate .sc-mark-shift {
+  display: inline-grid; place-items: center;
+  min-width: 16px; height: 16px; padding: 0 3px; border-radius: 5px;
+  font-size: 0.6rem; font-weight: 800; line-height: 1; color: #fff;
+  background: linear-gradient(150deg, #8b5cf6, #6d28d9);
+  box-shadow: 0 1px 3px rgba(109, 40, 217, 0.35);
+}
+.sc-vdate.sc-vdate-today .sc-mark-shift { background: #fff; color: #6d28d9; box-shadow: none; }
+@media (max-width: 900px) { .sc-vdate .sc-mark-shift { min-width: 14px; height: 14px; font-size: 0.56rem; border-radius: 4px; } }
+.sc-day-hero-chip-shift { background: rgba(139, 92, 246, 0.35) !important; }
+
+.sc-shift-toggle {
+  width: 22px; height: 22px; padding: 0; border-radius: 50%;
+  border: 1px solid color-mix(in srgb, #7c3aed 45%, var(--sc-border));
+  background: var(--sc-surface); color: #6d28d9;
+  font: inherit; font-size: 0.68rem; font-weight: 800; line-height: 1; cursor: pointer;
+  transition: background 0.15s, color 0.15s, box-shadow 0.15s;
+}
+.sc-shift-toggle[aria-pressed="true"] { border-color: transparent; color: #fff; background: linear-gradient(150deg, #8b5cf6, #6d28d9); box-shadow: 0 2px 8px rgba(109, 40, 217, 0.35); }
+@media (max-width: 900px) { .sc-monthnav .sc-shift-toggle { width: 30px; height: 30px; font-size: 0.8rem; } }
+
+.sc-shift-panel { display: flex; flex-direction: column; gap: 12px; margin-top: 10px; }
+.sc-shift-switch small { display: block; font-size: 0.66rem; font-weight: 600; color: var(--sc-muted); }
+.sc-shift-switch input:checked + .sc-switch-track { background: #7c3aed; }
+.sc-shift-month {
+  padding: 10px 12px 12px; border-radius: 14px;
+  border: 1px solid var(--sc-grid-strong);
+  background: linear-gradient(180deg, #fbfcfe, #f4f6fa);
+}
+.sc-shift-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.sc-shift-avatar {
+  width: 28px; height: 28px; border-radius: 9px; flex: 0 0 auto;
+  display: inline-grid; place-items: center;
+  font-size: 0.85rem; font-weight: 800; color: #fff;
+  background: linear-gradient(150deg, #8b5cf6, #6d28d9);
+  box-shadow: 0 3px 8px rgba(109, 40, 217, 0.3);
+}
+.sc-shift-name { display: flex; flex-direction: column; min-width: 0; font-size: 0.9rem; font-weight: 800; line-height: 1.25; }
+.sc-shift-name small { font-size: 0.66rem; font-weight: 600; color: var(--sc-muted); }
+.sc-shift-count { margin-left: auto; font-size: 0.72rem; font-weight: 700; color: var(--sc-muted); white-space: nowrap; }
+.sc-shift-count b { font-size: 1rem; font-weight: 800; color: #6d28d9; }
+.sc-shift-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; max-width: 420px; }
+.sc-shift-wd { text-align: center; font-size: 0.62rem; font-weight: 800; color: var(--sc-muted); }
+.sc-shift-cell {
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  min-height: 40px; padding: 2px 0; border-radius: 9px;
+  border: 1px solid var(--sc-grid-strong); background: var(--sc-field);
+  font: inherit; color: var(--sc-text); cursor: pointer; line-height: 1.1;
+}
+.sc-shift-cell b { font-size: 0.8rem; font-weight: 800; font-variant-numeric: tabular-nums; }
+.sc-shift-cell i { font-style: normal; font-size: 0.6rem; font-weight: 800; min-height: 0.7rem; }
+.sc-shift-blank { border: 0; background: transparent; cursor: default; }
+.sc-shift-wd.sc-shift-sun, .sc-shift-sun b { color: var(--sc-sun); }
+.sc-shift-wd.sc-shift-sat, .sc-shift-sat b { color: var(--sc-sat); }
+.sc-shift-on { border-color: transparent; background: linear-gradient(150deg, #ede9fe, #ddd6fe); }
+.sc-shift-on i { color: #6d28d9; }
+.sc-shift-today { box-shadow: 0 0 0 2px var(--sc-primary); }
 
 /* 画面の配色の切り替えボタン（設定） */
 .sc-theme-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
