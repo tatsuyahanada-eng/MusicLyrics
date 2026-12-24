@@ -1972,24 +1972,74 @@ function renderJobList() {
     return;
   }
 
-  elJobList.innerHTML = list.map((j) => {
+  // 日付ごとにまとめ、左に日付、右に予定のカードを並べる（日付・枠を選んだときの画面と同じ見せ方）
+  const today = todayKey();
+  const byDate = new Map();
+  list.forEach((j) => {
+    if (!byDate.has(j.date)) byDate.set(j.date, []);
+    byDate.get(j.date).push(j);
+  });
+  const hoursOf = (js) => js.filter((j) => j.status !== 'tentative' && !j.allDay).reduce((t, j) => t + jobDuration(j), 0);
+  const fmtH = (h) => `${Math.round(h * 10) / 10}時間`;
+  const totalH = hoursOf(list);
+  const summary = `<div class="sc-jl-summary">
+    <span class="sc-jl-sum sc-jl-sum-days"><b>${byDate.size}</b>日</span>
+    ${list.some((j) => j.status !== 'tentative') ? `<span class="sc-jl-sum sc-jl-sum-c"><i></i>確定 <b>${list.filter((j) => j.status !== 'tentative').length}</b>件</span>` : ''}
+    ${list.some((j) => j.status === 'tentative') ? `<span class="sc-jl-sum sc-jl-sum-t"><i></i>仮出勤 <b>${list.filter((j) => j.status === 'tentative').length}</b>件</span>` : ''}
+    ${totalH ? `<span class="sc-jl-sum">合計 <b>${fmtH(totalH)}</b></span>` : ''}
+  </div>`;
+
+  const card = (j) => {
     const tentative = j.status === 'tentative';
-    const cls = ['sc-joblist-row'];
-    cls.push(tentative ? 'sc-joblist-row-tentative' : 'sc-joblist-row-confirmed');
-    if (conflicts.has(j.id)) cls.push('sc-joblist-row-conflict');
-    const time = j.allDay ? '終日' : `${j.start}〜${j.end}`;
-    const meta = [j.client, j.storeName, j.place, j.address, j.note].filter(Boolean).map(escapeHtml).join(' / ');
-    return `<div class="${cls.join(' ')}" data-goto="${j.date}">
-      <span class="sc-joblist-badge ${tentative ? 'sc-badge-tentative' : 'sc-badge-confirmed'}">${tentative ? '仮出勤' : '確定'}</span>
-      <span class="sc-joblist-date">${formatDate(j.date)}</span>
-      <span class="sc-joblist-time">${escapeHtml(time)}</span>
-      <span class="sc-joblist-title">${escapeHtml(jobHeading(j))}</span>
-      ${jobSubLabel(j) ? `<span class="sc-joblist-proj">${escapeHtml(jobSubLabel(j))}</span>` : ''}
-      ${j.workType ? `<span class="sc-worktype-tag">${escapeHtml(j.workType)}</span>` : ''}
-      ${meta ? `<span class="sc-joblist-meta">${meta}</span>` : ''}
-      ${conflicts.has(j.id) ? '<span class="sc-joblist-warn">⚠ 重複</span>' : ''}
-    </div>`;
+    const cls = ['sc-jl-item', tentative ? 'sc-jl-t' : 'sc-jl-c'];
+    if (conflicts.has(j.id)) cls.push('sc-jl-conflict');
+    const projColor = state.settings.projectColors[j.title] || '';
+    const proj = jobSubLabel(j);
+    const visits = jobVisits(j);
+    const shop = [j.client, j.storeName].filter(Boolean).join(' ');
+    const meta = [
+      proj ? `<span><i class="sc-jc-dot"${projColor ? ` style="background:${escapeHtml(projColor)}"` : ''}></i>${escapeHtml(proj)}</span>` : '',
+      shop ? `<span>🏪 ${escapeHtml(shop)}</span>` : '',
+      visits.length ? `<span>📍 ${escapeHtml(visits[0])}${visits.length > 1 ? ` ほか${visits.length - 1}件` : ''}</span>` : '',
+      j.place && !visits.length ? `<span>📍 ${escapeHtml(j.place)}</span>` : '',
+    ].filter(Boolean).join('');
+    const dur = !j.allDay ? durationLabel(j) : '';
+    return `<button type="button" class="${cls.join(' ')}" data-goto="${j.date}">
+      <span class="sc-jl-top">
+        <span class="sc-jl-time">${j.allDay ? '終日' : `${escapeHtml(shortTime(j.start))}<i>〜</i>${escapeHtml(shortTime(j.end))}`}</span>
+        <span class="sc-jl-status">${tentative ? '仮出勤' : '確定'}</span>
+        ${dur ? `<span class="sc-jl-chip">${escapeHtml(dur)}</span>` : ''}
+        ${j.workType ? `<span class="sc-jl-chip sc-jl-chip-work">${escapeHtml(j.workType)}</span>` : ''}
+        ${conflicts.has(j.id) ? '<span class="sc-jl-chip sc-jl-chip-warn">⚠ 重複</span>' : ''}
+      </span>
+      <strong class="sc-jl-title">${escapeHtml(jobHeading(j))}</strong>
+      ${meta ? `<span class="sc-jl-meta">${meta}</span>` : ''}
+      ${j.note ? `<span class="sc-jl-note">${escapeHtml(j.note)}</span>` : ''}
+      <span class="sc-jl-chev" aria-hidden="true"></span>
+    </button>`;
+  };
+
+  const days = Array.from(byDate.entries()).map(([d, js]) => {
+    const dt = fromKey(d);
+    const wd = dt.getDay();
+    const dcls = ['sc-jl-day'];
+    if (d === today) dcls.push('sc-jl-today');
+    else if (d < today) dcls.push('sc-jl-past');
+    if (wd === 0) dcls.push('sc-jl-sun');
+    if (wd === 6) dcls.push('sc-jl-sat');
+    const h = hoursOf(js);
+    return `<section class="${dcls.join(' ')}">
+      <div class="sc-jl-date" data-goto="${d}">
+        ${d === today ? '<em>今日</em>' : ''}
+        <b>${dt.getDate()}</b>
+        <span>${WD[wd]}曜</span>
+        ${h ? `<small>${Math.round(h * 10) / 10}h</small>` : ''}
+      </div>
+      <div class="sc-jl-items">${js.map(card).join('')}</div>
+    </section>`;
   }).join('');
+
+  elJobList.innerHTML = summary + `<div class="sc-jl">${days}</div>`;
 
   renderWorkTypeSummary();
 }
@@ -4804,7 +4854,7 @@ function routineHeroHtml(items, backlog, opts) {
   if (!items.length) {
     main = '<p class="sc-rt-hero-next">今日のルーチンはありません</p>';
   } else if (!focus) {
-    main = '<p class="sc-rt-hero-next sc-rt-hero-alldone">すべて完了しました <span aria-hidden="true">🎉</span></p>';
+    main = '<p class="sc-rt-hero-next sc-rt-hero-alldone">すべて完了しました</p>';
   } else {
     const due = routineDueLabel(focus);
     main = `<p class="sc-rt-hero-label">${late ? '遅れています' : '次にやること'}</p>

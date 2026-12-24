@@ -1123,6 +1123,134 @@ textarea.sc-input { resize: vertical; line-height: 1.5; min-height: 2.6em; }
 /* 予定一覧 */
 .sc-joblist { display: flex; flex-direction: column; gap: 6px; }
 
+/* 予定一覧：日付ごとに、左に日付・右に予定のカード（日付を選んだときの画面と同じ見せ方） */
+#printJobListSection:not(.sc-joblist-collapsed) #jobCount { display: none; }
+.sc-jl-summary { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
+.sc-jl-sum {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 4px 11px; border-radius: 999px;
+  background: var(--sc-field); border: 1px solid var(--sc-grid-strong);
+  font-size: 0.72rem; font-weight: 700; color: var(--sc-muted);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+.sc-jl-sum b { font-size: 0.88rem; font-weight: 800; color: var(--sc-text); font-variant-numeric: tabular-nums; }
+.sc-jl-sum i { width: 8px; height: 8px; border-radius: 50%; background: var(--sc-confirmed); }
+.sc-jl-sum-t i { background: var(--sc-tentative); }
+.sc-jl { display: flex; flex-direction: column; }
+.sc-jl-day { display: grid; grid-template-columns: 54px minmax(0, 1fr); gap: 0 12px; padding: 10px 0; }
+.sc-jl-day + .sc-jl-day {
+  background: linear-gradient(90deg, transparent 66px, var(--sc-grid-strong) 66px, color-mix(in srgb, var(--sc-grid-strong) 40%, transparent) 75%, transparent) top / 100% 1px no-repeat;
+}
+.sc-jl-date {
+  align-self: start;
+  display: flex; flex-direction: column; align-items: center;
+  padding: 7px 0 7px; border-radius: 14px; line-height: 1.1;
+  background: var(--sc-field); border: 1px solid var(--sc-grid-strong);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  cursor: pointer;
+}
+.sc-jl-date b { font-size: 1.35rem; font-weight: 800; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; color: var(--sc-text); }
+.sc-jl-date span { margin-top: 2px; font-size: 0.62rem; font-weight: 700; color: var(--sc-muted); }
+.sc-jl-date small {
+  margin-top: 5px; padding: 0 6px; border-radius: 999px;
+  font-size: 0.56rem; font-weight: 800; white-space: nowrap;
+  color: var(--sc-primary); background: color-mix(in srgb, var(--sc-primary) 9%, transparent);
+}
+.sc-jl-date em {
+  margin-bottom: 3px; padding: 0 6px; border-radius: 999px;
+  font-style: normal; font-size: 0.56rem; font-weight: 800;
+  background: #fff; color: var(--sc-primary);
+}
+.sc-jl-sun .sc-jl-date b, .sc-jl-sun .sc-jl-date span { color: var(--sc-sun); }
+.sc-jl-sat .sc-jl-date b, .sc-jl-sat .sc-jl-date span { color: var(--sc-sat); }
+.sc-jl-today .sc-jl-date {
+  border-color: transparent;
+  background: linear-gradient(150deg, #4a6fe0, var(--sc-primary) 60%, #172f86);
+  box-shadow: 0 6px 16px rgba(30, 64, 175, 0.3);
+}
+.sc-jl-today .sc-jl-date b, .sc-jl-today .sc-jl-date span { color: #fff; }
+.sc-jl-today .sc-jl-date small { color: #fff; background: rgba(255, 255, 255, 0.2); }
+.sc-jl-past .sc-jl-date { opacity: 0.55; }
+.sc-jl-past .sc-jl-item { opacity: 0.78; }
+
+.sc-jl-items { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.sc-jl-item {
+  position: relative;
+  display: flex; flex-direction: column; gap: 3px;
+  width: 100%; padding: 10px 30px 10px 12px;
+  border: 1px solid var(--sc-border); border-radius: 14px;
+  background: var(--sc-field);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 4px 12px rgba(15, 23, 42, 0.05);
+  font: inherit; color: inherit; text-align: left; cursor: pointer;
+  transition: border-color 0.15s, box-shadow 0.15s, transform 0.15s;
+}
+.sc-jl-t {
+  border-style: dashed; border-color: color-mix(in srgb, var(--sc-tentative) 55%, var(--sc-border));
+  background: repeating-linear-gradient(135deg, rgba(180, 83, 9, 0.05) 0 6px, transparent 6px 12px), var(--sc-field);
+}
+.sc-jl-conflict { border-color: var(--sc-conflict); box-shadow: 0 0 0 1px var(--sc-conflict), 0 4px 12px rgba(192, 38, 38, 0.12); }
+@media (hover: hover) {
+  .sc-jl-item:hover { border-color: color-mix(in srgb, var(--sc-primary) 45%, var(--sc-border)); box-shadow: 0 6px 18px rgba(15, 23, 42, 0.1); transform: translateY(-1px); }
+}
+.sc-jl-item:active { transform: scale(0.99); }
+.sc-jl-item:focus-visible { outline: 2px solid var(--sc-primary); outline-offset: 1px; }
+.sc-jl-top { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.sc-jl-time { margin-right: 2px; font-size: 0.95rem; font-weight: 800; font-variant-numeric: tabular-nums; color: var(--sc-text); }
+.sc-jl-time i { margin: 0 1px; font-style: normal; font-weight: 600; color: var(--sc-muted); }
+.sc-jl-status, .sc-jl-chip { padding: 1px 8px; border-radius: 999px; font-size: 0.62rem; font-weight: 800; white-space: nowrap; }
+.sc-jl-status { background: var(--sc-confirmed-bg); color: var(--sc-confirmed-strong); }
+.sc-jl-t .sc-jl-status { background: var(--sc-tentative-bg); color: var(--sc-warn-text); }
+.sc-jl-chip { background: var(--sc-surface-2); color: var(--sc-muted); }
+.sc-jl-chip-work { background: #ede9fe; color: #5b21b6; }
+.sc-jl-chip-warn { background: var(--sc-conflict-bg); color: var(--sc-danger-text); }
+.sc-jl-title { font-size: 0.95rem; font-weight: 800; line-height: 1.35; color: var(--sc-text); overflow-wrap: anywhere; }
+.sc-jl-meta { display: flex; flex-wrap: wrap; gap: 2px 10px; font-size: 0.72rem; color: var(--sc-muted); }
+.sc-jl-meta span { display: inline-flex; align-items: center; gap: 5px; min-width: 0; overflow-wrap: anywhere; }
+.sc-jl-note { font-size: 0.7rem; color: var(--sc-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sc-jl-chev {
+  position: absolute; right: 14px; top: 50%; width: 8px; height: 8px;
+  border-right: 2px solid var(--sc-muted); border-top: 2px solid var(--sc-muted);
+  transform: translateY(-50%) rotate(45deg); opacity: 0.6;
+}
+@media (max-width: 560px) {
+  .sc-jl-day { grid-template-columns: 46px minmax(0, 1fr); gap: 0 9px; padding: 8px 0; }
+  .sc-jl-day + .sc-jl-day { background-image: linear-gradient(90deg, transparent 55px, var(--sc-grid-strong) 55px, color-mix(in srgb, var(--sc-grid-strong) 40%, transparent) 75%, transparent); }
+  .sc-jl-date { border-radius: 12px; padding: 6px 0; }
+  .sc-jl-date b { font-size: 1.15rem; }
+  .sc-jl-items { gap: 6px; }
+  .sc-jl-item { padding: 8px 26px 8px 10px; border-radius: 12px; gap: 2px; }
+  .sc-jl-time, .sc-jl-title { font-size: 0.88rem; }
+  .sc-jl-chev { right: 11px; }
+  .sc-jl-summary { gap: 5px; }
+  .sc-jl-sum { padding: 3px 9px; font-size: 0.66rem; gap: 4px; }
+  .sc-jl-sum b { font-size: 0.8rem; }
+}
+
+/* 業務内容別の内訳：登録画面のまとまりと同じ枠 */
+#jobListBody .sc-worktype-summary {
+  margin-top: 12px; padding: 10px 12px;
+  border: 1px solid var(--sc-grid-strong); border-radius: 14px;
+  background: linear-gradient(180deg, #fbfcfe, #f4f6fa);
+}
+#jobListBody .sc-worktype-summary:empty { display: none; }
+#jobListBody .sc-worktype-title { font-size: 0.74rem; font-weight: 800; color: var(--sc-text); letter-spacing: 0.06em; margin-bottom: 8px; }
+#jobListBody .sc-export-actions { margin-top: 12px; }
+#jobListBody .sc-export-actions .sc-btn { min-height: 38px; border-radius: 10px; padding: 6px 14px; }
+
+/* 絞り込みタブ（予定一覧・ToDo）：登録画面の区分と同じ切り替えボタン */
+.sc-filter-tabs { gap: 3px; padding: 3px; border-radius: 12px; background: #e8ecf2; box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.07); }
+.sc-filter-tab, .sc-todo-filter-tab {
+  border: 0; border-radius: 9px; background: transparent;
+  min-height: 32px; padding: 4px 14px; font-size: 0.78rem; font-weight: 800;
+  transition: background 0.15s, color 0.15s, box-shadow 0.15s;
+}
+.sc-filter-tab:hover, .sc-todo-filter-tab:hover { background: rgba(255, 255, 255, 0.6); }
+.sc-filter-tab.active, .sc-todo-filter-tab.active {
+  color: #fff;
+  background: linear-gradient(170deg, #4a6fe0, var(--sc-primary) 55%, #172f86);
+  box-shadow: 0 3px 10px rgba(30, 64, 175, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+
 .sc-joblist-row {
   display: flex;
   align-items: baseline;
@@ -3652,6 +3780,25 @@ body:not(.sc-has-routines) .sc-legend-rt { display: none; }
   :root[data-theme="dark"] .sc-jobform-submit { background: linear-gradient(170deg, #ff6d88 0%, #ff3358 50%, #cc173d 100%); box-shadow: 0 0 18px rgba(255, 51, 88, 0.42), 0 6px 16px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.25) !important; }
   :root[data-theme="dark"] .sc-jobform[data-status="tentative"] .sc-jobform-submit:not(.sc-btn-confirm) { background: linear-gradient(170deg, #f6d27e 0%, #e5b64b 50%, #b88a24 100%); color: #2a1c02; box-shadow: 0 0 16px rgba(229, 182, 75, 0.35), 0 6px 16px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.3) !important; }
   :root[data-theme="dark"] .sc-jobform-submit.sc-btn-confirm { background: linear-gradient(170deg, #93f1ec, #3ee0d8 50%, #1ea39d); color: #04262b; box-shadow: 0 0 16px rgba(62, 224, 216, 0.35), 0 6px 16px rgba(0, 0, 0, 0.4) !important; }
+  /* 予定一覧 */
+  :root[data-theme="dark"] .sc-jl-sum { background: rgba(255, 255, 255, 0.03); border-color: rgba(255, 255, 255, 0.08); box-shadow: none; }
+  :root[data-theme="dark"] .sc-jl-sum i { box-shadow: 0 0 6px currentColor; color: #3ee0d8; }
+  :root[data-theme="dark"] .sc-jl-sum-t i { color: #e5b64b; }
+  :root[data-theme="dark"] .sc-jl-date { background: rgba(255, 255, 255, 0.03); border-color: rgba(255, 255, 255, 0.08); box-shadow: none; }
+  :root[data-theme="dark"] .sc-jl-date small { color: #ff7590; background: rgba(255, 51, 88, 0.12); }
+  :root[data-theme="dark"] .sc-jl-today .sc-jl-date { background: linear-gradient(150deg, #ff6d88, #ff3358 55%, #c81e45); box-shadow: 0 0 16px rgba(255, 51, 88, 0.45); }
+  :root[data-theme="dark"] .sc-jl-today .sc-jl-date small { color: #fff; background: rgba(255, 255, 255, 0.2); }
+  :root[data-theme="dark"] .sc-jl-today .sc-jl-date em { color: #ff3358; }
+  :root[data-theme="dark"] .sc-jl-item { background: #0f222c; box-shadow: 0 6px 16px rgba(0, 0, 0, 0.35); }
+  :root[data-theme="dark"] .sc-jl-t { border-color: rgba(229, 182, 75, 0.55); background: repeating-linear-gradient(135deg, rgba(229, 182, 75, 0.07) 0 6px, transparent 6px 12px), #0f222c; }
+  :root[data-theme="dark"] .sc-jl-conflict { border-color: #ff5c6c; box-shadow: 0 0 0 1px #ff5c6c, 0 0 14px rgba(255, 92, 108, 0.25); }
+  :root[data-theme="dark"] .sc-jl-status { background: rgba(62, 224, 216, 0.14); color: #3ee0d8; }
+  :root[data-theme="dark"] .sc-jl-t .sc-jl-status { background: rgba(229, 182, 75, 0.15); color: #f0c766; }
+  :root[data-theme="dark"] .sc-jl-chip-work { background: rgba(182, 156, 255, 0.14); color: #cbb8ff; }
+  :root[data-theme="dark"] #jobListBody .sc-worktype-summary { background: linear-gradient(180deg, rgba(255, 255, 255, 0.03), rgba(255, 255, 255, 0.012)); border-color: rgba(255, 255, 255, 0.075); }
+  :root[data-theme="dark"] .sc-filter-tabs { background: rgba(0, 0, 0, 0.3); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06); }
+  :root[data-theme="dark"] .sc-filter-tab:hover, :root[data-theme="dark"] .sc-todo-filter-tab:hover { background: rgba(255, 51, 88, 0.08); }
+  :root[data-theme="dark"] .sc-filter-tab.active, :root[data-theme="dark"] .sc-todo-filter-tab.active { background: linear-gradient(170deg, #ff6d88, #ff3358 50%, #cc173d); color: #fff; box-shadow: 0 0 12px rgba(255, 51, 88, 0.4); }
 }
 @media screen and (hover: hover) {
   :root[data-theme="dark"] .sc-search-row:hover { background: rgba(255, 51, 88, 0.05); }
