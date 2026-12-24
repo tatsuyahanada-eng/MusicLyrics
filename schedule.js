@@ -1209,15 +1209,53 @@ function jobBarHtml(j, dateKey, slotId, conflicts, style, extraCls) {
     + `</div>`;
 }
 
-/** 訪問先1件分の入力欄（場所・住所・小さな地図ボタン）。primaryはID固定、追加分はrowKeyで連番にする */
+/** 登録画面の各まとまりの見出しに付ける小さなアイコン */
+const FORM_ICONS = {
+  what: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4l10.5-10.5a2.1 2.1 0 0 0-4-4L4 16v4z"/><path d="M13.5 6.5l4 4"/></svg>',
+  when: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>',
+  where: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-6.5-6-6.5-11a6.5 6.5 0 0 1 13 0C18.5 15 12 21 12 21z"/><circle cx="12" cy="10" r="2.4"/></svg>',
+  note: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="3.5" width="14" height="17" rx="2.5"/><path d="M8.5 8.5h7M8.5 12h7M8.5 15.5h4"/></svg>',
+};
+
+/** 登録画面のまとまり（見出し＋中身） */
+function formGroupHtml(key, title, body, extra) {
+  return `<section class="sc-fgroup sc-fgroup-${key}">
+    <div class="sc-fgroup-head"><span class="sc-fgroup-ico">${FORM_ICONS[key]}</span><span class="sc-fgroup-title">${title}</span>${extra || ''}</div>
+    <div class="sc-fgroup-body">${body}</div>
+  </section>`;
+}
+
+/** 開始〜終了の長さ（「4時間」「1時間30分」）。終了が開始より前なら翌日までとして数える */
+function formDurationText(start, end) {
+  const toMin = (t) => { const m = /^(\d{1,2}):(\d{2})/.exec(t || ''); return m ? (+m[1]) * 60 + (+m[2]) : null; };
+  const s = toMin(start), e = toMin(end);
+  if (s === null || e === null || s === e) return '';
+  let d = e - s;
+  if (d < 0) d += 24 * 60;
+  const h = Math.floor(d / 60), m = d % 60;
+  return (h ? `${h}時間` : '') + (m ? `${m}分` : '');
+}
+
+/** 開始・終了の間の長さの表示を更新する */
+function updateFormDuration() {
+  const el = $('fDur');
+  if (!el || !$('fStart') || !$('fEnd')) return;
+  const t = formDurationText($('fStart').value, $('fEnd').value);
+  el.textContent = t || '—';
+  el.classList.toggle('sc-time-dur-empty', !t);
+}
+
+/** 訪問先1件分の入力欄（番号・住所・小さな地図ボタン）。primaryはID固定、追加分はrowKeyで連番にする */
 function visitRowHtml(rowKey, address, removable) {
   const addrId = rowKey === 'primary' ? 'fAddress' : `fExtraAddress-${rowKey}`;
+  const no = rowKey === 'primary' ? 1 : Number(rowKey) + 2;
   const hasAddr = (address || '').trim();
   return `<div class="sc-visit-row">
+    <span class="sc-visit-no" aria-hidden="true">${no}</span>
     <label class="sc-field sc-field-grow">
-      <span class="sc-field-label">住所</span>
+      <span class="sc-field-label sc-sr-only">住所${no > 1 ? ` ${no}` : ''}</span>
       <input id="${addrId}" class="sc-input" type="text" value="${escapeHtml(address)}"
-        placeholder="例）東京都渋谷区〇〇1-2-3" autocomplete="off">
+        placeholder="住所　例）東京都渋谷区〇〇1-2-3" autocomplete="off">
     </label>
     <div class="sc-visit-actions">
       <button type="button" class="sc-icon-btn" data-map="google" data-map-row="${rowKey}" title="Googleマップで開く" ${hasAddr ? '' : 'hidden'}>🗺️</button>
@@ -1229,28 +1267,22 @@ function visitRowHtml(rowKey, address, removable) {
 
 /** 予定の入力フォーム（単日・複数日で共用） */
 function jobFormHtml(f) {
-  return `
-    <div class="sc-side-block">
-      <p class="sc-side-block-title">${view.paint === 'multi' ? `選んだ ${view.multi.size} 枠にまとめて追加`
-        : view.confirming ? '仮出勤を確定にする' : view.editingId ? '予定を編集' : '予定を追加'}</p>
-      ${view.confirming ? `<div class="sc-alert sc-alert-confirm">
-        <span class="sc-alert-title">✓ 確定内容の確認</span>
-        どの案件・どの業務で確定したのか、時間とあわせて確認してから「この内容で確定する」を押してください。
-      </div>` : ''}
-      <form id="jobForm" class="sc-form">
-        ${view.paint !== 'multi' ? `<label class="sc-field">
-          <span class="sc-field-label">日付 <span aria-hidden="true">*</span></span>
-          <input id="fDate" class="sc-input" type="date" value="${escapeHtml(f.date)}">
-        </label>` : ''}
+  const req = '<span class="sc-req">必須</span>';
+  const st = f.status === 'tentative' ? 'tentative' : 'confirmed';
+  const timeHidden = f.allDay || (view.paint === 'multi' && f.useSlotTime !== false);
+  const headTitle = view.paint === 'multi' ? `選んだ ${view.multi.size} 枠にまとめて追加`
+    : view.confirming ? '仮出勤を確定にする' : view.editingId ? '予定を編集' : '予定を追加';
+  const headIco = view.confirming ? '✓' : view.editingId ? '✎' : '＋';
 
+  const what = `
         <label class="sc-field">
-          <span class="sc-field-label">タイトル（スケジュールにメインで表示）</span>
+          <span class="sc-field-label">タイトル<small>スケジュールにメインで表示</small></span>
           <input id="fSubject" class="sc-input" type="text" value="${escapeHtml(f.subject)}"
             placeholder="例）〇〇店 レジ入替" autocomplete="off" enterkeyhint="next">
         </label>
 
         <label class="sc-field">
-          <span class="sc-field-label">案件名 <span aria-hidden="true">*</span></span>
+          <span class="sc-field-label">案件名 ${req}</span>
           <select id="fTitle" class="sc-input">
             <option value="" ${f.titleSel === '' ? 'selected' : ''}>選択してください</option>
             ${state.settings.projects.map((p) =>
@@ -1260,7 +1292,7 @@ function jobFormHtml(f) {
         </label>
 
         <label class="sc-field" id="titleFreeRow" ${f.titleSel === PROJECT_FREE ? '' : 'hidden'}>
-          <span class="sc-field-label">案件名を入力 <span aria-hidden="true">*</span></span>
+          <span class="sc-field-label">案件名を入力 ${req}</span>
           <input id="fTitleFree" class="sc-input" type="text" value="${escapeHtml(f.titleFree)}"
             placeholder="例）○○ホール 音響" autocomplete="off">
         </label>
@@ -1269,37 +1301,47 @@ function jobFormHtml(f) {
           <span class="sc-field-label">業務内容</span>
           <input id="fWorkType" class="sc-input" type="text" list="workTypeList"
             value="${escapeHtml(f.workType)}" placeholder="例）設置・工事／点検・保守" autocomplete="off">
-        </label>
+        </label>`;
 
-        <div class="sc-form-row">
-          <label class="sc-field">
-            <span class="sc-field-label">区分</span>
-            <select id="fStatus" class="sc-input sc-status-select">
-              <option value="confirmed" ${f.status === 'confirmed' ? 'selected' : ''}>確定</option>
-              <option value="tentative" ${f.status === 'tentative' ? 'selected' : ''}>仮出勤（未確定）</option>
-            </select>
-          </label>
-          <label class="sc-check" style="align-self:flex-end;padding-bottom:8px">
-            <input id="fAllDay" type="checkbox" ${f.allDay ? 'checked' : ''}>
-            <span>終日</span>
-          </label>
+  const when = `
+        ${view.paint !== 'multi' ? `<label class="sc-field">
+          <span class="sc-field-label">日付 ${req}</span>
+          <input id="fDate" class="sc-input" type="date" value="${escapeHtml(f.date)}">
+        </label>` : ''}
+
+        <div class="sc-field">
+          <span class="sc-field-label">区分</span>
+          <div class="sc-status-row">
+            <div class="sc-seg" role="radiogroup" aria-label="区分">
+              <label class="sc-seg-opt sc-seg-confirmed"><input type="radio" name="fStatusOpt" value="confirmed" ${st === 'confirmed' ? 'checked' : ''}><span><i class="sc-seg-dot"></i>確定</span></label>
+              <label class="sc-seg-opt sc-seg-tentative"><input type="radio" name="fStatusOpt" value="tentative" ${st === 'tentative' ? 'checked' : ''}><span><i class="sc-seg-dot"></i>仮出勤</span></label>
+            </div>
+            <input id="fStatus" type="hidden" value="${st}">
+            <label class="sc-switch">
+              <input id="fAllDay" type="checkbox" ${f.allDay ? 'checked' : ''}>
+              <span class="sc-switch-track" aria-hidden="true"></span>
+              <span>終日</span>
+            </label>
+          </div>
         </div>
 
         ${view.paint === 'multi' ? `<label class="sc-check" id="useSlotTimeRow" ${f.allDay ? 'hidden' : ''}>
           <input id="fUseSlotTime" type="checkbox" ${f.useSlotTime !== false ? 'checked' : ''}>
           <span>選んだ枠の時間帯で登録する（AMなら9:00〜12:00。同じ日の続いた枠は1件にまとめます）</span>
         </label>` : ''}
-        <div class="sc-form-row" id="timeRow" ${f.allDay || (view.paint === 'multi' && f.useSlotTime !== false) ? 'hidden' : ''}>
+        <div class="sc-time-row" id="timeRow" ${timeHidden ? 'hidden' : ''}>
           <label class="sc-field">
             <span class="sc-field-label">開始</span>
             <input id="fStart" class="sc-input" type="time" value="${escapeHtml(f.start)}">
           </label>
+          <span id="fDur" class="sc-time-dur${formDurationText(f.start, f.end) ? '' : ' sc-time-dur-empty'}">${formDurationText(f.start, f.end) || '—'}</span>
           <label class="sc-field">
             <span class="sc-field-label">終了</span>
             <input id="fEnd" class="sc-input" type="time" value="${escapeHtml(f.end)}">
           </label>
-        </div>
+        </div>`;
 
+  const where = `
         <div class="sc-form-row">
           <label class="sc-field">
             <span class="sc-field-label">業態</span>
@@ -1312,7 +1354,7 @@ function jobFormHtml(f) {
           </label>
           <label class="sc-field">
             <span class="sc-field-label">店舗名</span>
-            <input id="fStoreName" class="sc-input" type="text" value="${escapeHtml(f.storeName)}" autocomplete="off">
+            <input id="fStoreName" class="sc-input" type="text" value="${escapeHtml(f.storeName)}" placeholder="例）渋谷店" autocomplete="off">
           </label>
         </div>
 
@@ -1322,24 +1364,38 @@ function jobFormHtml(f) {
             placeholder="例）はま寿司" autocomplete="off">
         </label>
 
-        <div class="sc-field-label" style="margin-top:4px">訪問先</div>
-        <div class="sc-visit-list">
-          ${visitRowHtml('primary', f.address, false)}
-          ${(f.extraAddresses || []).map((a, i) => visitRowHtml(String(i), a, true)).join('')}
-        </div>
-        <div class="sc-export-actions" style="margin-top:2px">
-          <button type="button" id="addVisitBtn" class="sc-btn sc-btn-sm sc-btn-outline">＋ 訪問先を追加</button>
-        </div>
+        <div class="sc-field">
+          <span class="sc-field-label">訪問先</span>
+          <div class="sc-visit-list">
+            ${visitRowHtml('primary', f.address, false)}
+            ${(f.extraAddresses || []).map((a, i) => visitRowHtml(String(i), a, true)).join('')}
+          </div>
+          <button type="button" id="addVisitBtn" class="sc-visit-add">＋ 訪問先を追加</button>
+        </div>`;
 
+  const note = `
         <label class="sc-field">
-          <span class="sc-field-label">メモ</span>
-          <textarea id="fNote" class="sc-input" rows="3">${escapeHtml(f.note)}</textarea>
-        </label>
+          <span class="sc-field-label sc-sr-only">メモ</span>
+          <textarea id="fNote" class="sc-input" rows="3" placeholder="持ち物・連絡先・注意事項など">${escapeHtml(f.note)}</textarea>
+        </label>`;
+
+  return `
+    <div class="sc-side-block sc-jobform-wrap">
+      <p class="sc-side-block-title sc-jobform-title"><span class="sc-jobform-title-ico" aria-hidden="true">${headIco}</span>${headTitle}</p>
+      ${view.confirming ? `<div class="sc-alert sc-alert-confirm">
+        <span class="sc-alert-title">✓ 確定内容の確認</span>
+        どの案件・どの業務で確定したのか、時間とあわせて確認してから「この内容で確定する」を押してください。
+      </div>` : ''}
+      <form id="jobForm" class="sc-form sc-jobform" data-status="${st}">
+        ${formGroupHtml('what', '内容', what)}
+        ${formGroupHtml('when', '日時', when)}
+        ${formGroupHtml('where', '場所', where)}
+        ${formGroupHtml('note', 'メモ', note)}
 
         <div id="formAlert"></div>
 
         <div class="sc-form-actions">
-          <button type="submit" id="fSubmit" class="sc-btn${view.confirming ? ' sc-btn-confirm' : ''}">${submitLabel()}</button>
+          <button type="submit" id="fSubmit" class="sc-btn sc-jobform-submit${view.confirming ? ' sc-btn-confirm' : ''}">${submitLabel()}</button>
           ${view.editingId ? '<button type="button" id="fCancel" class="sc-btn sc-btn-outline">中止</button>' : ''}
         </div>
       </form>
@@ -7333,6 +7389,7 @@ function bindEvents() {
     if (!ev.target.closest('#jobForm')) return;
     view.form = readForm();
     updateFormAlert();
+    if (ev.target.id === 'fStart' || ev.target.id === 'fEnd') updateFormDuration();
     const m = /^(?:fAddress|fExtraAddress-(\d+))$/.exec(ev.target.id);
     if (m) {
       const rowKey = ev.target.id === 'fAddress' ? 'primary' : m[1];
@@ -7363,6 +7420,14 @@ function bindEvents() {
       view.ack = ev.target.checked;
       const btn = $('fSubmit');
       if (btn) btn.disabled = !view.ack;
+      return;
+    }
+    if (ev.target.name === 'fStatusOpt') {
+      $('fStatus').value = ev.target.value;
+      const form = $('jobForm');
+      if (form) form.dataset.status = ev.target.value;
+      view.form = readForm();
+      updateFormAlert();
       return;
     }
     if (ev.target.id === 'fAllDay' || ev.target.id === 'fUseSlotTime') {
