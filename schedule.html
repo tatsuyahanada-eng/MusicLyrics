@@ -23,7 +23,7 @@
       } catch (e) { document.documentElement.setAttribute('data-theme', 'light'); }
     })();
   </script>
-  <link rel="stylesheet" href="schedule.css?v=69">
+  <link rel="stylesheet" href="schedule.css?v=70">
 </head>
 <body class="sc-body">
 
@@ -111,7 +111,7 @@
         <div class="sc-toolbar-head">
           <span class="sc-toolbar-label">操作モード</span>
           <button type="button" id="voiceBtn" class="sc-voice-pill" title="音声で予定を登録">🎤 音声で登録</button>
-          <button type="button" id="shiftToggle" class="sc-shift-toggle" aria-pressed="false" hidden title="取り込んだシフトを日付に表示">希</button>
+          <button type="button" id="shiftToggle" class="sc-shift-toggle" aria-pressed="false" hidden title="取り込んだシフトを日付に表示">N</button>
           <button type="button" id="paintHintToggle" class="sc-hint-toggle" aria-expanded="false" aria-controls="paintHint" title="操作方法の説明を表示">？</button>
         </div>
         <div class="sc-paint-tabs" role="group" aria-label="まとめて入力モード">
@@ -343,7 +343,7 @@
       </div>
 
       <details class="sc-settings-block" id="shiftBlock">
-        <summary>👥 シフト表（取り込んだ勤務表）</summary>
+        <summary>👥 シフト表（勤務表の取り込み・入力）</summary>
         <div id="shiftPanel" class="sc-shift-panel"></div>
       </details>
 
@@ -663,6 +663,6 @@
     </div>
   </div>
 
-  <script src="schedule.js?v=69"></script>
+  <script src="schedule.js?v=70"></script>
 </body>
 </html>

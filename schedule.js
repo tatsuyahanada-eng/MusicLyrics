@@ -484,7 +484,7 @@ const TOMBSTONE_DAYS = 180;
  */
 const SHIFT_IMPORTS = [
   {
-    key: 'hanada-nozomi|2027-01', person: 'hanada-nozomi', name: '花田 希', short: '希',
+    key: 'hanada-nozomi|2027-01', person: 'hanada-nozomi', name: '花田 希', short: 'N',
     month: '2027-01', source: 'ASPARK越谷 勤務表（1月）',
     row: '−−日日日日日−日−日日日日日−−日日−日日−−日日日日−日日',
   },
@@ -507,7 +507,29 @@ function applyShiftImports(settings) {
     person.months[imp.month] = { row: imp.row, source: imp.source };
     settings.shiftImported.push(imp.key);
   });
+  // バッジの文字を「希」から「N」に変えた（一度だけ。あとで自分で変えた文字は戻さない）
+  if (!settings.shiftImported.includes('hanada-nozomi|short-N')) {
+    const p = settings.shiftPeople.find((x) => x && x.id === 'hanada-nozomi');
+    if (p && p.short === '希') p.short = 'N';
+    settings.shiftImported.push('hanada-nozomi|short-N');
+  }
   return settings;
+}
+
+/** シフトの1文字（日・早・遅・夜）。それ以外は勤務なし（−） */
+function shiftCode(c) { return SHIFT_LABELS[c] ? c : '−'; }
+
+/**
+ * 貼り付けた文字をその月の1日〜末日のシフトに直す。
+ * 「−−日日日…」のように1文字ずつでも、「日 休 日勤 -」のように空白・カンマ区切りでもよい。
+ */
+function parseShiftText(text) {
+  const t = String(text || '').trim();
+  if (!t) return [];
+  if (/[\s,，、|｜]/.test(t)) {
+    return t.split(/[\s,，、|｜]+/).filter(Boolean).map((w) => shiftCode(Array.from(w)[0]));
+  }
+  return Array.from(t).map(shiftCode);
 }
 
 /** その日のシフト（[{ person, code, label }]）。勤務のない日・取り込んでいない月は含めない */
@@ -1049,9 +1071,195 @@ function setJobListOpen(open) {
   if (label) label.textContent = open ? '閉じる ▴' : '表示する ▾';
 }
 
-/** シフト表の設定（取り込んだ月ごとの小さなカレンダーと、表示の切り替え） */
+/** シフトを入力・編集中の内容（null なら閉じている） */
+let shiftEdit = null;
+
+function shiftPeopleWithData() {
+  return (state.settings.shiftPeople || []).filter((x) => x && x.months && Object.keys(x.months).length);
+}
+function shiftMonthLabel(ym) { return `${Number(ym.slice(0, 4))}年${Number(ym.slice(5, 7))}月`; }
+function shiftNextMonth(ym) {
+  const y = Number(ym.slice(0, 4)), m = Number(ym.slice(5, 7));
+  return m === 12 ? `${y + 1}-01` : `${y}-${pad2(m + 1)}`;
+}
+/** その月の日数ぶんの配列にそろえる（足りない日は勤務なし） */
+function shiftRowFor(ym, row) {
+  const days = daysInMonth(Number(ym.slice(0, 4)), Number(ym.slice(5, 7)) - 1);
+  const out = [];
+  for (let i = 0; i < days; i++) out.push(shiftCode((row || [])[i]));
+  return out;
+}
+function shiftCountText(row) {
+  const on = row.filter((c) => SHIFT_LABELS[c]);
+  const word = on.every((c) => c === '日') ? '日勤' : '勤務';
+  return `${word} <b>${on.length}</b>日`;
+}
+
+/** 小さな月のカレンダー（edit なら日付をタップで切り替え、そうでなければその日へ移る） */
+function shiftGridHtml(ym, row, edit) {
+  const [y, mo] = ym.split('-').map(Number);
+  const days = daysInMonth(y, mo - 1);
+  const first = new Date(y, mo - 1, 1).getDay();
+  const today = todayKey();
+  const cells = [];
+  for (let i = 0; i < first; i++) cells.push('<span class="sc-shift-cell sc-shift-blank"></span>');
+  for (let d = 1; d <= days; d++) {
+    const key = `${ym}-${pad2(d)}`;
+    const code = row[d - 1] || '';
+    const on = !!SHIFT_LABELS[code];
+    const dow = (first + d - 1) % 7;
+    const cls = ['sc-shift-cell'];
+    if (on) cls.push('sc-shift-on');
+    if (dow === 0 || holidayName(key)) cls.push('sc-shift-sun');
+    else if (dow === 6) cls.push('sc-shift-sat');
+    if (key === today) cls.push('sc-shift-today');
+    const attr = edit ? `data-shift-tap="${d}" aria-pressed="${on}"` : `data-shift-goto="${key}"`;
+    cells.push(`<button type="button" class="${cls.join(' ')}" ${attr} title="${escapeHtml(`${mo}/${d} ${on ? SHIFT_LABELS[code] : '勤務なし'}`)}"><b>${d}</b><i>${on ? escapeHtml(code) : ''}</i></button>`);
+  }
+  return `<div class="sc-shift-grid${edit ? ' sc-shift-ed-grid' : ''}">${WD.map((w, i) => `<span class="sc-shift-wd${i === 0 ? ' sc-shift-sun' : i === 6 ? ' sc-shift-sat' : ''}">${w}</span>`).join('')}${cells.join('')}</div>`;
+}
+
+/** 入力欄の値を shiftEdit に写す（描き直しで入力中の文字が消えないように） */
+function syncShiftEditFromInputs() {
+  if (!shiftEdit) return;
+  const nm = $('shiftEdName'), sh = $('shiftEdShort'), ps = $('shiftEdPaste');
+  if (nm) shiftEdit.name = nm.value;
+  if (sh) shiftEdit.short = sh.value;
+  if (ps) shiftEdit.paste = ps.value;
+}
+
+/** シフトの入力を始める（person・ym を省くと、新しい月を足す） */
+function openShiftEdit(personId, ym) {
+  const people = state.settings.shiftPeople || [];
+  const person = people.find((x) => x && x.id === personId) || shiftPeopleWithData()[0] || null;
+  let month = ym;
+  if (!month) {
+    const months = person ? Object.keys(person.months || {}).sort() : [];
+    month = months.length ? shiftNextMonth(months[months.length - 1]) : `${view.year}-${pad2(view.month + 1)}`;
+  }
+  const existing = person && person.months && person.months[month];
+  shiftEdit = {
+    personId: person ? person.id : '__new',
+    name: person ? person.name : '',
+    short: person ? (person.short || '') : '',
+    ym: month,
+    row: shiftRowFor(month, existing ? Array.from(existing.row || '') : []),
+    existed: !!existing,
+    paste: '',
+    pasteMsg: '',
+  };
+  renderShifts();
+  const box = $('shiftEditor');
+  if (box) box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+
+/** 人・月を変えたら、その月の保存済みの内容を読み込み直す */
+function reloadShiftEditMonth() {
+  const person = (state.settings.shiftPeople || []).find((x) => x && x.id === shiftEdit.personId);
+  const existing = person && person.months && person.months[shiftEdit.ym];
+  shiftEdit.row = shiftRowFor(shiftEdit.ym, existing ? Array.from(existing.row || '') : []);
+  shiftEdit.existed = !!existing;
+  shiftEdit.pasteMsg = '';
+}
+
+function shiftEditorHtml() {
+  const e = shiftEdit;
+  const people = state.settings.shiftPeople || [];
+  const isNew = e.personId === '__new';
+  return `<div class="sc-shift-editor" id="shiftEditor">
+    <div class="sc-shift-ed-title">${e.existed ? `${shiftMonthLabel(e.ym)}のシフトを直す` : 'シフトを入力'}</div>
+    <div class="sc-shift-ed-fields">
+      <label class="sc-shift-ed-field"><span>人</span>
+        <select id="shiftEdPerson">
+          ${people.filter((x) => x && x.id).map((x) => `<option value="${escapeHtml(x.id)}" ${x.id === e.personId ? 'selected' : ''}>${escapeHtml(x.name)}</option>`).join('')}
+          <option value="__new" ${isNew ? 'selected' : ''}>＋ ほかの人を追加</option>
+        </select>
+      </label>
+      <label class="sc-shift-ed-field"><span>月</span><input type="month" id="shiftEdMonth" value="${e.ym}"></label>
+      ${isNew ? `<label class="sc-shift-ed-field"><span>名前</span><input type="text" id="shiftEdName" value="${escapeHtml(e.name)}" placeholder="例：花田 希" maxlength="20"></label>` : ''}
+      <label class="sc-shift-ed-field sc-shift-ed-short"><span>バッジ</span><input type="text" id="shiftEdShort" value="${escapeHtml(e.short)}" placeholder="N" maxlength="2"></label>
+    </div>
+    <p class="sc-shift-ed-hint">日付をタップすると「日勤」と「勤務なし」が切り替わります。</p>
+    ${shiftGridHtml(e.ym, e.row, true)}
+    <div class="sc-shift-ed-quick">
+      <span class="sc-shift-count" id="shiftEdCount">${shiftCountText(e.row)}</span>
+      <button type="button" class="sc-shift-chip" data-shift-fill="weekday">平日を日勤に</button>
+      <button type="button" class="sc-shift-chip" data-shift-fill="clear">すべて消す</button>
+    </div>
+    <details class="sc-shift-ed-paste" ${e.paste ? 'open' : ''}>
+      <summary>勤務表の文字を貼り付けて取り込む</summary>
+      <textarea id="shiftEdPaste" rows="2" placeholder="例：−−日日日日日−日−日…（1日から順に。日＝日勤、−や休＝勤務なし）">${escapeHtml(e.paste)}</textarea>
+      <div class="sc-shift-ed-paste-row">
+        <button type="button" class="sc-shift-chip" id="shiftEdPasteApply">カレンダーに反映</button>
+        <span class="sc-shift-ed-msg" id="shiftEdPasteMsg">${escapeHtml(e.pasteMsg)}</span>
+      </div>
+    </details>
+    <div class="sc-shift-ed-foot">
+      ${e.existed ? '<button type="button" class="sc-shift-ed-del" id="shiftEdDelete">この月を削除</button>' : ''}
+      <button type="button" class="sc-shift-ed-cancel" id="shiftEdCancel">キャンセル</button>
+      <button type="button" class="sc-shift-ed-save" id="shiftEdSave">保存</button>
+    </div>
+  </div>`;
+}
+
+/** 入力中のカレンダーと日数だけを描き直す（貼り付け欄などはそのまま） */
+function refreshShiftEditGrid() {
+  const grid = document.querySelector('#shiftEditor .sc-shift-ed-grid');
+  if (grid) grid.outerHTML = shiftGridHtml(shiftEdit.ym, shiftEdit.row, true);
+  const cnt = $('shiftEdCount');
+  if (cnt) cnt.innerHTML = shiftCountText(shiftEdit.row);
+}
+
+function saveShiftEdit() {
+  syncShiftEditFromInputs();
+  const e = shiftEdit;
+  if (!/^\d{4}-\d{2}$/.test(e.ym)) { toast('月を選んでください', true); return; }
+  const people = state.settings.shiftPeople;
+  let person = people.find((x) => x && x.id === e.personId);
+  if (!person) {
+    const name = String(e.name || '').trim();
+    if (!name) { toast('名前を入れてください', true); return; }
+    person = { id: 'p-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), name: name, short: '', months: {} };
+    people.push(person);
+  }
+  const short = String(e.short || '').trim();
+  person.short = short || person.short || Array.from(person.name.replace(/\s/g, '')).pop() || '';
+  if (!person.months || typeof person.months !== 'object') person.months = {};
+  const prev = person.months[e.ym];
+  person.months[e.ym] = { row: e.row.join(''), source: (prev && prev.source) || '手入力' };
+  state.settingsAt = nowIso();
+  saveState();
+  const n = e.row.filter((c) => SHIFT_LABELS[c]).length;
+  shiftEdit = null;
+  renderShifts();
+  renderCalendar();
+  renderSidePanel();
+  toast(`${person.name}の${shiftMonthLabel(e.ym)}のシフトを保存しました（${n}日）${shiftShown() ? '' : '。「' + person.short + '」ボタンで表示できます'}`);
+}
+
+async function deleteShiftEdit() {
+  const e = shiftEdit;
+  const people = state.settings.shiftPeople;
+  const person = people.find((x) => x && x.id === e.personId);
+  if (!person || !person.months || !person.months[e.ym]) return;
+  if (!(await customConfirm(`${person.name}の${shiftMonthLabel(e.ym)}のシフトを削除します。よろしいですか？`, { okLabel: '削除する' }))) return;
+  delete person.months[e.ym];
+  if (!Object.keys(person.months).length && person.id !== 'hanada-nozomi') {
+    state.settings.shiftPeople = people.filter((x) => x !== person);
+  }
+  state.settingsAt = nowIso();
+  saveState();
+  shiftEdit = null;
+  renderShifts();
+  renderCalendar();
+  renderSidePanel();
+  toast(`${shiftMonthLabel(e.ym)}のシフトを削除しました`);
+}
+
+/** シフト表の設定（取り込んだ月ごとの小さなカレンダー・入力・表示の切り替え） */
 function renderShifts() {
-  const people = (state.settings.shiftPeople || []).filter((x) => x && x.months && Object.keys(x.months).length);
+  syncShiftEditFromInputs();
+  const people = shiftPeopleWithData();
   const shown = shiftShown();
   const toggle = $('shiftToggle');
   if (toggle) {
@@ -1062,45 +1270,34 @@ function renderShifts() {
   }
   const box = $('shiftPanel');
   if (!box) return;
-  if (!people.length) { box.innerHTML = '<p class="sc-empty-note">取り込んだシフト表はありません。</p>'; return; }
-  const today = todayKey();
-  box.innerHTML = `
-    <label class="sc-switch sc-shift-switch">
+  const parts = [];
+  if (people.length) {
+    parts.push(`<label class="sc-switch sc-shift-switch">
       <input type="checkbox" id="shiftShowChk" ${shown ? 'checked' : ''}>
       <span class="sc-switch-track" aria-hidden="true"></span>
       <span>カレンダーの日付にバッジを出す<small>この端末だけの設定（はじめは隠しています）</small></span>
-    </label>
-    ${people.map((person) => Object.keys(person.months).sort().map((ym) => {
+    </label>`);
+  }
+  if (shiftEdit) parts.push(shiftEditorHtml());
+  else parts.push(`<button type="button" class="sc-shift-add" id="shiftAddBtn">＋ ${people.length ? '次の月のシフトを入力' : 'シフトを入力'}</button>`);
+  if (!people.length && !shiftEdit) parts.push('<p class="sc-empty-note">取り込んだシフト表はありません。</p>');
+  people.forEach((person) => {
+    Object.keys(person.months).sort().reverse().forEach((ym) => {  // 新しい月を上に
+      if (shiftEdit && shiftEdit.personId === person.id && shiftEdit.ym === ym) return;
       const m = person.months[ym];
-      const row = Array.from(m.row || '');
-      const [y, mo] = ym.split('-').map(Number);
-      const days = daysInMonth(y, mo - 1);
-      const first = new Date(y, mo - 1, 1).getDay();
-      const cells = [];
-      for (let i = 0; i < first; i++) cells.push('<span class="sc-shift-cell sc-shift-blank"></span>');
-      let n = 0;
-      for (let d = 1; d <= days; d++) {
-        const key = `${ym}-${pad2(d)}`;
-        const code = row[d - 1] || '';
-        const on = !!SHIFT_LABELS[code];
-        if (on) n++;
-        const dow = (first + d - 1) % 7;
-        const cls = ['sc-shift-cell'];
-        if (on) cls.push('sc-shift-on');
-        if (dow === 0 || holidayName(key)) cls.push('sc-shift-sun');
-        else if (dow === 6) cls.push('sc-shift-sat');
-        if (key === today) cls.push('sc-shift-today');
-        cells.push(`<button type="button" class="${cls.join(' ')}" data-shift-goto="${key}" title="${escapeHtml(`${mo}/${d} ${on ? SHIFT_LABELS[code] : '勤務なし'}`)}"><b>${d}</b><i>${on ? escapeHtml(code) : ''}</i></button>`);
-      }
-      return `<div class="sc-shift-month">
+      const row = shiftRowFor(ym, Array.from(m.row || ''));
+      parts.push(`<div class="sc-shift-month">
         <div class="sc-shift-head">
           <span class="sc-shift-avatar">${escapeHtml(person.short || person.name.slice(-1))}</span>
-          <span class="sc-shift-name">${escapeHtml(person.name)}<small>${y}年${mo}月${m.source ? `・${escapeHtml(m.source)}` : ''}</small></span>
-          <span class="sc-shift-count">日勤 <b>${n}</b>日</span>
+          <span class="sc-shift-name">${escapeHtml(person.name)}<small>${shiftMonthLabel(ym)}${m.source ? `・${escapeHtml(m.source)}` : ''}</small></span>
+          <span class="sc-shift-count">${shiftCountText(row)}</span>
+          <button type="button" class="sc-shift-edit" data-shift-edit="${escapeHtml(person.id)}|${ym}">直す</button>
         </div>
-        <div class="sc-shift-grid">${WD.map((w, i) => `<span class="sc-shift-wd${i === 0 ? ' sc-shift-sun' : i === 6 ? ' sc-shift-sat' : ''}">${w}</span>`).join('')}${cells.join('')}</div>
-      </div>`;
-    }).join('')).join('')}`;
+        ${shiftGridHtml(ym, row, false)}
+      </div>`);
+    });
+  });
+  box.innerHTML = parts.join('');
 }
 
 function renderAll() {
@@ -7094,13 +7291,77 @@ function bindEvents() {
   };
   $('shiftToggle').addEventListener('click', () => applyShiftShown(!shiftShown()));
   $('shiftPanel').addEventListener('change', (ev) => {
-    if (ev.target.id === 'shiftShowChk') applyShiftShown(ev.target.checked);
+    if (ev.target.id === 'shiftShowChk') { applyShiftShown(ev.target.checked); return; }
+    if (!shiftEdit) return;
+    if (ev.target.id === 'shiftEdPerson') {
+      syncShiftEditFromInputs();
+      const p = (state.settings.shiftPeople || []).find((x) => x && x.id === ev.target.value);
+      shiftEdit.personId = p ? p.id : '__new';
+      shiftEdit.name = p ? p.name : '';
+      shiftEdit.short = p ? (p.short || '') : '';
+      reloadShiftEditMonth();
+      renderShifts();
+    } else if (ev.target.id === 'shiftEdMonth') {
+      if (!/^\d{4}-\d{2}$/.test(ev.target.value)) return;
+      syncShiftEditFromInputs();
+      shiftEdit.ym = ev.target.value;
+      reloadShiftEditMonth();
+      renderShifts();
+    }
   });
   $('shiftPanel').addEventListener('click', (ev) => {
-    const el = ev.target.closest('[data-shift-goto]');
-    if (!el) return;
-    selectDate(el.dataset.shiftGoto);
-    document.querySelector('.sc-main').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    const go = ev.target.closest('[data-shift-goto]');
+    if (go) {
+      selectDate(go.dataset.shiftGoto);
+      document.querySelector('.sc-main').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      return;
+    }
+    const ed = ev.target.closest('[data-shift-edit]');
+    if (ed) {
+      const [pid, ym] = ed.dataset.shiftEdit.split('|');
+      openShiftEdit(pid, ym);
+      return;
+    }
+    if (ev.target.closest('#shiftAddBtn')) { openShiftEdit(); return; }
+    if (!shiftEdit) return;
+    const tap = ev.target.closest('[data-shift-tap]');
+    if (tap) {
+      const i = Number(tap.dataset.shiftTap) - 1;
+      shiftEdit.row[i] = SHIFT_LABELS[shiftEdit.row[i]] ? '−' : '日';
+      refreshShiftEditGrid();
+      return;
+    }
+    const fill = ev.target.closest('[data-shift-fill]');
+    if (fill) {
+      const y = Number(shiftEdit.ym.slice(0, 4)), m = Number(shiftEdit.ym.slice(5, 7));
+      shiftEdit.row = shiftEdit.row.map((c, i) => {
+        if (fill.dataset.shiftFill === 'clear') return '−';
+        const key = `${shiftEdit.ym}-${pad2(i + 1)}`;
+        const dow = new Date(y, m - 1, i + 1).getDay();
+        return dow === 0 || dow === 6 || holidayName(key) ? '−' : '日';
+      });
+      refreshShiftEditGrid();
+      return;
+    }
+    if (ev.target.closest('#shiftEdPasteApply')) {
+      const text = $('shiftEdPaste').value;
+      const codes = parseShiftText(text);
+      const days = shiftEdit.row.length;
+      const msg = $('shiftEdPasteMsg');
+      if (!codes.length) { msg.textContent = '文字を貼り付けてください'; return; }
+      shiftEdit.row = shiftRowFor(shiftEdit.ym, codes);
+      shiftEdit.paste = text;
+      shiftEdit.pasteMsg = codes.length === days
+        ? `${days}日分を反映しました。カレンダーで確かめてから保存してください`
+        : `${days}日分のはずが${codes.length}日分でした。${codes.length < days ? '足りない日は勤務なしにしています' : `${days}日目までを使いました`}`;
+      msg.textContent = shiftEdit.pasteMsg;
+      msg.classList.toggle('sc-shift-ed-warn', codes.length !== days);
+      refreshShiftEditGrid();
+      return;
+    }
+    if (ev.target.closest('#shiftEdCancel')) { shiftEdit = null; renderShifts(); return; }
+    if (ev.target.closest('#shiftEdSave')) { saveShiftEdit(); return; }
+    if (ev.target.closest('#shiftEdDelete')) { deleteShiftEdit(); }
   });
 
   const hintToggle = $('paintHintToggle');
