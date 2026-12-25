@@ -1386,11 +1386,8 @@ function renderCalendar() {
     if (isEmpty) marks.push('<span class="sc-mark-empty">未定</span>');
     const rtMarks = routineDateMarks(key, today);
     if (rtMarks) marks.push(rtMarks);
-    if (showShifts) {
-      shiftsOn(key).forEach((sh) => {
-        marks.push(`<span class="sc-mark-shift" title="${escapeHtml(`${sh.person.name}：${sh.label}`)}">${escapeHtml(sh.person.short || sh.person.name.slice(-1))}</span>`);
-      });
-    }
+    // シフトのバッジは、ほかの印に押されてずれないよう、日付欄の右上の決まった場所に置く
+    const shiftBadges = showShifts ? shiftsOn(key).map((sh) => `<span class="sc-mark-shift" title="${escapeHtml(`${sh.person.name}：${sh.label}`)}">${escapeHtml(sh.person.short || sh.person.name.slice(-1))}</span>`).join('') : '';
 
     const dateCell = `<button type="button" class="${dcls.join(' ')}" data-date="${key}" data-role="date"`
       + ` aria-label="${escapeHtml(`${view.month + 1}月${d}日 ${WD[dow]}曜日`)}">`
@@ -1398,6 +1395,7 @@ function renderCalendar() {
       + `<span class="sc-vdate-wd">${WD[dow]}</span>`
       + (key === today ? '<span class="sc-vdate-today-badge">今日</span>' : '')
       + `<span class="sc-vdate-marks">${marks.join('')}</span>`
+      + (shiftBadges ? `<span class="sc-vdate-shift">${shiftBadges}</span>` : '')
       + (hol ? `<span class="sc-vdate-hol">${escapeHtml(hol)}</span>` : '')
       + `</button>`;
 
@@ -1459,6 +1457,7 @@ function renderCalendar() {
   }
 
   elCalendar.innerHTML = head + rows.join('');
+  elCalendar.classList.toggle('sc-cal-shifts', showShifts);
   updateNowLine();
 }
 

@@ -3859,6 +3859,19 @@ body:not(.sc-has-routines) .sc-legend-rt { display: none; }
 }
 .sc-vdate.sc-vdate-today .sc-mark-shift { background: #fff; color: #6d28d9; box-shadow: none; }
 @media (max-width: 900px) { .sc-vdate .sc-mark-shift { min-width: 14px; height: 14px; font-size: 0.56rem; border-radius: 4px; } }
+/* どの行でも同じ場所（日付欄の右上）に出す。ほかの印（未定・◯・休など）は2段目にそろえる */
+.sc-vdate-shift { position: absolute; top: 5px; right: 5px; display: flex; gap: 2px; pointer-events: none; }
+.sc-cal-shifts .sc-vdate { padding-right: 26px; }
+.sc-cal-shifts .sc-vdate-marks { width: 100%; justify-content: flex-end; }
+.sc-cal-shifts .sc-vdate-marks:empty { display: none; }
+.sc-cal-shifts .sc-vrow { grid-template-columns: 86px repeat(5, minmax(0, 1fr)); }
+@media (max-width: 900px) {
+  .sc-vdate-shift { top: 4px; right: 3px; }
+  .sc-cal-shifts .sc-vdate { padding-right: 4px; }
+  .sc-cal-shifts .sc-vdate-marks { justify-content: flex-start; }
+  .sc-cal-shifts .sc-vrow { grid-template-columns: 58px repeat(5, minmax(0, 1fr)); }
+}
+@media print { .sc-vdate-shift { display: none; } .sc-cal-shifts .sc-vrow { grid-template-columns: 78px repeat(5, minmax(0, 1fr)); } }
 .sc-day-hero-chip-shift { background: rgba(139, 92, 246, 0.35) !important; }
 
 .sc-shift-toggle {
