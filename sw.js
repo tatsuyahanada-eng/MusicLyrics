@@ -4,17 +4,17 @@
    予定データの同期（sync.php）は常に通信を行い、キャッシュしない。
    ============================================================ */
 
-const CACHE = 'task-scheduler-v75';
+const CACHE = 'task-scheduler-v76';
 
 const ASSETS = [
   './schedule.html',
-  './schedule.css?v=75',
-  './schedule.js?v=75',
+  './schedule.css?v=76',
+  './schedule.js?v=76',
   './manifest.webmanifest',
-  './icons/logo-96.png?v=75',
-  './icons/icon-192.png?v=75',
-  './icons/icon-512.png?v=75',
-  './icons/apple-touch-icon.png?v=75',
+  './icons/logo-96.png?v=76',
+  './icons/icon-192.png?v=76',
+  './icons/icon-512.png?v=76',
+  './icons/apple-touch-icon.png?v=76',
 ];
 
 self.addEventListener('install', (event) => {
