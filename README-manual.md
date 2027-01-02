@@ -803,3 +803,17 @@ MySQLを使わず手軽に試すには、`config.php` で `DB_DRIVER='sqlite'` �
 
 `db.php` の DSN を差し替えるだけで PostgreSQL 等にも対応可能（PDO）。
 画面側（`manual.js`）は変更不要です。
+
+---
+
+## MCPサーバー（Claudeのカスタムコネクタ）
+
+`mcp-server/` は、ClaudeからCase By Caseを操作するためのリモートMCPサーバーです（URL：`https://（設置先）/casebycase/mcp`）。
+
+- 保存・計算・検査・権限は、サーバー内から `api.php` を呼んで画面と同じ処理を使います。本文の安全確認だけは画面（`manual.js`）の規則を `mcp-server/body.php` に移しています。**`ALLOWED_TAGS` や `sanitize*` を変えたら `body.php` も合わせてください。**
+- ログインは「ユーザー権限」に登録されたIDとパスワードだけです（管理者パスワード `ADMIN_PW` では入れません）。権限は呼び出しのたびに読み直します。
+- 設置：`mcp-server/` を置き、`mcp-server/htaccess-追記.txt` の内容を、`manual.html` と同じ場所の `.htaccess` に足します。ドメイン直下の設定は不要です。PHPの拡張は curl・dom・mbstring を使います。
+- 設定（必要なときだけ `config.php` に書く）：`MCP_BASE_URL`（設置先のURL。末尾の / なし）、`MCP_ENABLED`（`false` で接続をすべて停止）。
+- データベースには `mcp_` で始まる表だけを自動で追加します（既存の表は変えません）。`mcp_log` に変更の前後が残り、`revert_ai_change` で戻せます。
+- 取り外し：`.htaccess` に足した部分と `mcp-server/` を消し、不要なら `mcp_` の表を削除します。
+- 現在は第2段階まで（読み取りと、マニュアル・交通費・在庫の登録・変更・削除）。一時リンクを使う操作（ファイルの追加、Excel、閲覧ロック、利用者の管理、管理者パスワードの操作）は未対応です。
