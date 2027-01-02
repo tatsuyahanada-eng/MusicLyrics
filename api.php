@@ -23,7 +23,7 @@ require_once __DIR__ . '/db.php';
 require_once __DIR__ . '/backup.php'; // 完全バックアップの作成（cronのbackup-cron.phpと共用）
 
 if (!defined('API_TOKEN'))        define('API_TOKEN', '');
-if (!defined('ADMIN_PW'))         define('ADMIN_PW', 'Welsys1234');
+if (!defined('ADMIN_PW'))         define('ADMIN_PW', ''); // config.php で設定する。未設定なら管理者パスワードでのログイン・操作はできない
 if (!defined('UPLOAD_DIR'))       define('UPLOAD_DIR', __DIR__ . '/uploads');
 if (!defined('UPLOAD_URL'))       define('UPLOAD_URL', 'uploads');
 if (!defined('UPLOAD_MAX_BYTES')) define('UPLOAD_MAX_BYTES', 5 * 1024 * 1024);
@@ -1212,9 +1212,12 @@ switch ($action) {
   }
 
   case 'unlock': {
+    $s = require_login($pdo);
     $d = body_json();
     if (empty($d['id'])) fail('id は必須です');
     $pw = isset($d['password']) ? (string)$d['password'] : '';
+    // 許可されていない大項目の項目は、パスワードを知っていても開けない
+    if (!cbc_node_write_allowed($pdo, $s, $d['id'])) fail('この項目を見る権限がありません', 403);
     $q = $pdo->prepare('SELECT lock_hash FROM nodes WHERE id = ?');
     $q->execute(array($d['id']));
     $row = $q->fetch();
@@ -1380,6 +1383,7 @@ switch ($action) {
   case 'replace_all': {
     // CSV取込などで全置換（トランザクション）。nodes:[{id,parent_id,sort_order,title,body}]
     require_token();
+    require_admin_session($pdo); // 全データの入れ替えは管理者のみ
     $d = body_json();
     if (!isset($d['nodes']) || !is_array($d['nodes'])) fail('nodes がありません');
     $ts = now_ms();
@@ -1406,6 +1410,7 @@ switch ($action) {
 
   case 'upload': {
     require_token();
+    require_login($pdo);
     if (empty($_FILES['file']) || $_FILES['file']['error'] !== UPLOAD_ERR_OK) fail('ファイルがありません');
     $f = $_FILES['file'];
     if ($f['size'] > UPLOAD_MAX_BYTES) fail('ファイルが大きすぎます（上限 ' . round(UPLOAD_MAX_BYTES / 1048576, 1) . 'MB）');
@@ -1442,6 +1447,7 @@ switch ($action) {
      在庫管理（inventory）
      ============================================================ */
   case 'inv_list': {
+    require_login($pdo);
     $rows = $pdo->query('SELECT id, name, model, qty, note, sort_order, created_at, updated_at FROM inv_items ORDER BY sort_order, created_at')->fetchAll();
     $items = array();
     foreach ($rows as $r) {
@@ -1455,6 +1461,7 @@ switch ($action) {
   }
 
   case 'inv_history': {
+    require_login($pdo);
     $d = body_json();
     $itemId = isset($d['item_id']) && $d['item_id'] !== '' ? $d['item_id']
             : (isset($_GET['item_id']) ? $_GET['item_id'] : '');
@@ -1477,6 +1484,7 @@ switch ($action) {
 
   case 'inv_item_create': {
     require_token();
+    require_login($pdo);
     $d = body_json();
     $name = trim(isset($d['name']) ? $d['name'] : '');
     if ($name === '') fail('商品名は必須です');
@@ -1499,6 +1507,7 @@ switch ($action) {
 
   case 'inv_item_update': {
     require_token();
+    require_login($pdo);
     $d = body_json();
     require_admin($d);
     if (empty($d['id'])) fail('id は必須です');
@@ -1513,6 +1522,7 @@ switch ($action) {
 
   case 'inv_item_delete': {
     require_token();
+    require_login($pdo);
     $d = body_json();
     require_admin($d);
     if (empty($d['id'])) fail('id は必須です');
@@ -1526,6 +1536,7 @@ switch ($action) {
   case 'inv_action': {
     // 持ち出し(out) / 返却(return) / 使用(use) / 調整(adjust)
     require_token();
+    require_login($pdo);
     $d = body_json();
     if (empty($d['id'])) fail('id は必須です');
     $action = isset($d['action']) ? $d['action'] : '';
@@ -1569,6 +1580,7 @@ switch ($action) {
   case 'inv_log_update': {
     // 過去履歴の修正（管理者）。qty/person/note/created_at を更新し、在庫と残数を再計算
     require_token();
+    require_login($pdo);
     $d = body_json();
     require_admin($d);
     if (empty($d['id'])) fail('id は必須です');
@@ -1595,6 +1607,7 @@ switch ($action) {
   case 'inv_log_delete': {
     // 過去履歴の削除（管理者）。在庫と残数を再計算
     require_token();
+    require_login($pdo);
     $d = body_json();
     require_admin($d);
     if (empty($d['id'])) fail('id は必須です');
@@ -1610,6 +1623,7 @@ switch ($action) {
   }
 
   case 'pins_get': {
+    require_login($pdo);
     // ピン留め（全端末で共有）。読み取りは誰でも可。
     $st = $pdo->prepare("SELECT v FROM app_settings WHERE k = ?");
     $st->execute(array('pins'));
@@ -1619,6 +1633,7 @@ switch ($action) {
 
   case 'pins_set': {
     require_token();
+    require_login($pdo);
     $d = body_json();
     $arr = (isset($d['pins']) && is_array($d['pins'])) ? array_values(array_filter($d['pins'], 'is_string')) : array();
     $json = json_encode($arr, JSON_UNESCAPED_UNICODE);
@@ -1633,6 +1648,7 @@ switch ($action) {
   case 'ai_set_enabled': {
     // AI機能の表示ON/OFFを切り替え（全端末共有）
     require_token();
+    require_admin_session($pdo);
     $d = body_json();
     $on = !empty($d['on']);
     cbc_setting_set($pdo, 'ai_enabled', $on ? '1' : '0');
@@ -1651,6 +1667,7 @@ switch ($action) {
   case 'trip_set_pos': {
     // TOPの大項目一覧での「交通費精算」の並び順（全端末共有）
     require_token();
+    require_login($pdo);
     $d = body_json();
     $pos = isset($d['pos']) ? (int)$d['pos'] : 999;
     if ($pos < 0) $pos = 0;
@@ -2000,6 +2017,12 @@ switch ($action) {
     $isAdmin = false; $allowed = array();
     if (ADMIN_PW !== '' && hash_equals(ADMIN_PW, $pw)) {
       $isAdmin = true; // 管理者パスワードでログイン
+      // 管理者パスワードが変わっていたら、以前のパスワードで作られた管理者のログインをすべて無効にする
+      $mark = cbc_setting_get($pdo, 'admin_pw_mark', '');
+      if ($mark === '' || !password_verify(ADMIN_PW, $mark)) {
+        $pdo->exec('DELETE FROM sessions WHERE is_admin = 1');
+        cbc_setting_set($pdo, 'admin_pw_mark', password_hash(ADMIN_PW, PASSWORD_DEFAULT));
+      }
     } else {
       $q = $pdo->prepare('SELECT username, pass_hash, is_admin FROM users WHERE username = ?');
       $q->execute(array($id));
@@ -2036,6 +2059,13 @@ switch ($action) {
       'tripAccess' => cbc_trip_access($pdo, $s['is_admin'], $s['username']),
       'onsiteExists' => cbc_onsite_exists($pdo),
       'canChangePw' => cbc_user_exists($pdo, $s['username'])));
+  }
+
+  case 'admin_check': {
+    // 管理者パスワードの確認（初期化・在庫の修正の前に、画面から呼ばれる）
+    require_login($pdo);
+    require_admin(body_json());
+    ok();
   }
 
   case 'users_list': {

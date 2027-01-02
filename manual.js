@@ -232,7 +232,7 @@
             const res = await apiCall('unlock', { method: 'POST', body: { id, password: pw } });
             if (res && res.nodes) { mergeUnlockRows(id, res.nodes); did = true; }
           } else {
-            if (pw === node.lock || pw === ADMIN_PW) { unlockedIds.add(id); did = true; }
+            if (pw === node.lock) { unlockedIds.add(id); did = true; }
           }
         } catch (_) { /* 失敗時は次回に委ねる */ }
       }
@@ -247,7 +247,7 @@
       const pw = unlockPw.get(node.id);
       if (serverMode()) {
         try { const res = await apiCall('unlock', { method: 'POST', body: { id: node.id, password: pw } }); if (res && res.nodes) { mergeUnlockRows(node.id, res.nodes); return true; } } catch (_) {}
-      } else if (pw === node.lock || pw === ADMIN_PW) { unlockedIds.add(node.id); return true; }
+      } else if (pw === node.lock) { unlockedIds.add(node.id); return true; }
     }
     let err = '';
     for (;;) {
@@ -260,7 +260,7 @@
           err = 'パスワードが違います。';
         } catch (_) { err = 'パスワードが違います。'; }
       } else {
-        if (pw === node.lock || pw === ADMIN_PW) { unlockedIds.add(node.id); unlockPw.set(node.id, pw); return true; }
+        if (pw === node.lock) { unlockedIds.add(node.id); unlockPw.set(node.id, pw); return true; }
         err = 'パスワードが違います。';
       }
     }
@@ -1049,6 +1049,7 @@
       fd.append('file', file);
       const headers = {};
       const tok = apiToken(); if (tok) headers['X-Api-Token'] = tok;
+      if (userToken()) headers['X-User-Token'] = userToken();
       const res = await fetch(`${API}?action=upload`, { method: 'POST', headers, body: fd });
       const data = await res.json();
       if (!res.ok || data.ok === false) throw new Error(data.error || ('HTTP ' + res.status));
@@ -2493,6 +2494,7 @@
       fd.append('author', authorName());
       const headers = {};
       if (token) headers['X-Api-Token'] = token;
+      if (userToken()) headers['X-User-Token'] = userToken();
       const res = await fetch(`${API}?action=upload`, { method: 'POST', headers, body: fd });
       let data = null; try { data = await res.json(); } catch (e) {}
       return { res, data };
@@ -2502,6 +2504,7 @@
       while (true) {
         const { res, data } = await send(apiToken());
         if (res.status === 401) {
+          if (/ログイン/.test((data && data.error) || '')) throw new Error('ログインが切れています。もう一度ログインしてください');
           const t = await askToken(data && data.error);
           if (t != null) { apiTokenInput.value = t; localStorage.setItem(TOKEN_KEY, t); updateEditLock(); continue; }
           throw new Error('編集には合言葉（トークン）が必要です');
@@ -2811,7 +2814,9 @@
   tokenDialog.addEventListener('cancel', () => resolveToken(null));
 
   /* ---------- admin password dialog（初期化などの保護） ---------- */
-  const ADMIN_PW = 'Welsys1234'; // 管理者パスワード（変更する場合はこの値を書き換え）
+  // 管理者パスワードはこのファイルに書かない（誰でも読めるため）。入力された値をサーバーで
+  // 確認し、在庫の修正で使うあいだだけメモリに持つ（保存しない・ログアウトで消す）。
+  let adminPw = '';
   const adminDialog = $('#adminDialog');
   const adminForm = $('#adminForm');
   const adminInput = $('#adminInput');
@@ -2827,10 +2832,19 @@
     });
   }
   function resolveAdmin(ok) { const r = adminResolve; adminResolve = null; if (r) r(ok); }
-  adminForm.addEventListener('submit', (e) => {
+  adminForm.addEventListener('submit', async (e) => {
     e.preventDefault();
-    if (adminInput.value === ADMIN_PW) { adminDialog.close(); resolveAdmin(true); }
-    else { adminErrorEl.textContent = 'パスワードが違います。'; adminInput.select(); }
+    if (!serverMode()) { adminErrorEl.textContent = 'サーバー接続時のみ利用できます。'; return; }
+    const pw = adminInput.value;
+    try {
+      await apiCall('admin_check', { method: 'POST', body: { admin: pw } });
+      adminPw = pw; adminInput.value = '';
+      adminDialog.close(); resolveAdmin(true);
+    } catch (err) {
+      if (err.needLogin) { adminDialog.close(); resolveAdmin(false); return; }
+      adminErrorEl.textContent = /管理者パスワード/.test(err.message) ? 'パスワードが違います。' : err.message;
+      adminInput.select();
+    }
   });
   $('#adminCancel').addEventListener('click', () => { adminDialog.close(); resolveAdmin(false); });
   adminDialog.addEventListener('cancel', () => resolveAdmin(false));
@@ -4650,7 +4664,7 @@
   let invItems = [];
   let invAdmin = false;         // 在庫の管理者編集モード（数量修正・履歴修正・商品編集/削除）
   let invReturnMode = 'nav';    // 在庫を閉じたときに戻るモード（nav / edit）
-  const invAdminCreds = () => ({ admin: ADMIN_PW }); // 管理者操作の送信用
+  const invAdminCreds = () => ({ admin: adminPw }); // 管理者操作の送信用
 
   const invTableWrap = $('#invTableWrap');
   const invMsgEl = $('#invMsg');
@@ -5958,6 +5972,7 @@
   async function appLogout(reason) {
     if (idleTimer) { clearTimeout(idleTimer); idleTimer = null; }
     try { await apiCall('logout'); } catch (_) {}
+    adminPw = ''; invAdmin = false;
     try { sessionStorage.removeItem(USER_TOKEN_KEY); } catch (_) {}
     session = null;
     updateSessionUI();
