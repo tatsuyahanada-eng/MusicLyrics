@@ -13,14 +13,16 @@ function w_cols($kind) {
     'inv' => array('inv_items', 'id, name, model, qty, note, sort_order, created_at, updated_at'),
     'invlog' => array('inv_logs', 'id, item_id, action, qty, balance, person, note, created_at'),
     'setting' => array('app_settings', 'k, v'),
+    'user' => array('users', 'username, display_name, is_admin, allowed'), // パスワードのハッシュは記録しない
   );
   return $c[$kind];
 }
+function w_key($kind) { return $kind === 'setting' ? 'k' : ($kind === 'user' ? 'username' : 'id'); }
 /* $spec = array(種類 => IDの配列)。無い行は null */
 function w_snap($spec) {
   $o = array();
   foreach ($spec as $kind => $ids) {
-    list($t, $cols) = w_cols($kind); $key = $kind === 'setting' ? 'k' : 'id'; $o[$kind] = array();
+    list($t, $cols) = w_cols($kind); $key = w_key($kind); $o[$kind] = array();
     foreach ($ids as $id) { $r = mcp_q("SELECT $cols FROM $t WHERE $key = ?", array($id))->fetch(PDO::FETCH_ASSOC); $o[$kind][$id] = $r ? $r : null; }
   }
   return $o;
@@ -149,14 +151,21 @@ function t_delete_file($a) {
 function t_delete_manual_item($a) {
   if (!Ctx::$user['is_admin']) mcp_err('項目の削除は管理者だけができます');
   $r = n_open_ver($a); $ids = n_desc($r['id']); $names = array();
-  foreach (array_merge(array($r['id']), $ids) as $i) if (!empty(n_get($i)['locked'])) mcp_err('配下にロック中の項目（' . n_get($i)['title'] . '）があり、中身を確認できないため、画面で削除してください');
+  foreach (array_merge(array($r['id']), $ids) as $i) if (!empty(n_get($i)['locked'])) mcp_err('配下にロック中の項目（' . n_get($i)['title'] . '）があり、中身を確認できません。unlock_item で開いてから、もう一度試してください');
   foreach ($ids as $i) $names[] = implode(' ＞ ', array_slice(n_path($i), count(n_path($r['id']))));
   $info = array('item' => array('id' => $r['id'], 'title' => $r['title'], 'path' => n_path($r['id'])), 'descendants' => count($ids), 'descendant_titles' => array_slice($names, 0, 200), 'before' => n_show($r));
   if (empty($a['confirm'])) return w_ask('この項目' . ($ids ? 'と、配下の' . count($ids) . '件' : '') . 'を削除します。', $info);
   if (isset($a['expected_descendants']) ? $a['expected_descendants'] !== count($ids) : count($ids) > 0) mcp_err('配下の件数を expected_descendants で指定してください（今は' . count($ids) . '件です。確認したときから増減していないかを確かめるためです）');
-  $x = w_do('delete_manual_item', $r['id'], '項目を削除：' . $r['title'] . ($ids ? '（配下' . count($ids) . '件を含む）' : ''), array('node' => array_merge(array($r['id']), $ids)), function () use ($r) { mcp_api('node_delete', array('id' => $r['id'])); });
+  $all = array_merge(array($r['id']), $ids);
+  if (n_has_lock($all)) { // 閲覧パスワードは記録に残せず、1件だけを元に戻せないので、先に全体のバックアップを取る
+    $f = bk_make(); mcp_api('node_delete', array('id' => $r['id'])); Ctx::$tree = null;
+    mcp_log('delete_manual_item', 'changed', $r['id'], '項目を削除：' . $r['title'] . '（ロックあり。削除前のバックアップ ' . $f . '）');
+    return array('changed' => true, 'backup' => $f, 'note' => '閲覧ロックがあった項目のため、revert_ai_change では戻せません。戻すときは、このバックアップを使います', '_logged' => 1) + $info;
+  }
+  $x = w_do('delete_manual_item', $r['id'], '項目を削除：' . $r['title'] . ($ids ? '（配下' . count($ids) . '件を含む）' : ''), array('node' => $all), function () use ($r) { mcp_api('node_delete', array('id' => $r['id'])); });
   return $x + $info;
 }
+function n_has_lock($ids) { foreach ($ids as $i) if ((string)mcp_q('SELECT lock_hash FROM nodes WHERE id = ?', array($i))->fetchColumn() !== '') return true; return false; }
 function n_names($p) { return array_map(function ($i) { return n_get($i)['title']; }, n_kids($p)); }
 function t_reorder_manual_items($a) {
   $p = isset($a['parent_id']) ? $a['parent_id'] : ''; if ($p !== '') n_get($p, true); $cur = n_kids($p); $old = n_names($p); $ids = isset($a['ids']) ? $a['ids'] : array();
@@ -286,24 +295,27 @@ function w_same($x, $y) {
 function t_revert_ai_change($a) {
   $r = mcp_q("SELECT * FROM mcp_log WHERE id = ? AND status IN ('changed', 'revert')", array($a['change_id']))->fetch(); if (!$r) mcp_err('その変更の記録は見つかりません');
   if ((int)$r['reverted_at']) mcp_err('この変更は、すでに元に戻しています');
+  if ($r['before_json'] === null) mcp_err('この変更は、1件だけを元に戻すことができません（' . $r['summary'] . '）。バックアップがある場合は restore_backup で戻せます');
   $b = json_decode($r['before_json'], true); $c = json_decode($r['after_json'], true); $spec = array(); foreach ($c as $k => $rows) $spec[$k] = array_map('strval', array_keys($rows));
   if (!w_same(w_snap($spec), $c)) mcp_err('この変更のあとに、同じデータがさらに変更されています。新しい変更を消さないよう、戻すのを中止しました。新しい変更から順に戻すか、画面で直してください');
   foreach (array('node', 'content') as $k) if (isset($c[$k])) foreach ($c[$k] as $id => $row) {
     if ($row && (string)mcp_q('SELECT lock_hash FROM nodes WHERE id = ?', array($id))->fetchColumn() !== '') mcp_err('対象の項目に閲覧ロックがかかっているため、戻せません。画面でロックを外してください');
-    if ($row && $b[$k][$id] === null && mcp_q('SELECT COUNT(*) FROM nodes WHERE parent_id = ?', array($id))->fetchColumn()) mcp_err('追加した項目の下に、ほかの項目が作られているため、戻せません');
+    if ($row && $b[$k][$id] === null && array_diff(array_column(mcp_q('SELECT id FROM nodes WHERE parent_id = ?', array($id))->fetchAll(), 'id'), array_map('strval', array_keys($c[$k])))) mcp_err('追加した項目の下に、ほかの項目が作られているため、戻せません');
   }
+  if (isset($c['user'])) foreach ($c['user'] as $id => $row) if ($row === null) mcp_err('削除した利用者は、パスワードを記録していないため戻せません。create_user で作り直してください');
   foreach (array('node', 'place') as $k) if (isset($b[$k])) foreach ($b[$k] as $row) if ($row && (string)$row['parent_id'] !== '' && !isset($b[$k][$row['parent_id']]) && !mcp_q('SELECT 1 FROM nodes WHERE id = ?', array($row['parent_id']))->fetchColumn()) mcp_err('戻す先の項目がすでに無いため、戻せません');
   if (empty($a['confirm'])) return w_ask('次の変更を元に戻します：' . $r['summary'] . '（' . mcp_time($r['created_at']) . '、' . $r['username'] . '）。', array('change_id' => $r['id']));
   $pdo = mcp_pdo(); $pdo->beginTransaction();
   try {
     if (!mcp_q('UPDATE mcp_log SET reverted_at = ? WHERE id = ? AND reverted_at = 0', array(mcp_now(), $r['id']))->rowCount()) mcp_err('この変更は、すでに元に戻しています');
-    foreach ($b as $kind => $rows) { $t = w_cols($kind)[0]; $key = $kind === 'setting' ? 'k' : 'id';
+    foreach ($b as $kind => $rows) { $t = w_cols($kind)[0]; $key = w_key($kind);
       foreach ($rows as $id => $row) { $id = (string)$id;
         if ($row === null) mcp_q("DELETE FROM $t WHERE $key = ?", array($id));
         elseif ($c[$kind][$id] === null) mcp_q("INSERT INTO $t (" . implode(', ', array_keys($row)) . ') VALUES (' . implode(',', array_fill(0, count($row), '?')) . ')', array_values($row));
         else mcp_q("UPDATE $t SET " . implode(', ', array_map(function ($x) { return $x . ' = ?'; }, array_keys($row))) . " WHERE $key = ?", array_merge(array_values($row), array($id)));
         if ($kind === 'node' || $kind === 'content') { try { mcp_q('DELETE FROM node_vectors WHERE node_id = ?', array($id)); } catch (PDOException $e) {} }
       } }
+    if (isset($b['user']) && !u_admins()) mcp_err('管理者が1人もいなくなるため、戻せません');
     $new = mcp_log('revert_ai_change', 'revert', $r['target'], '元に戻した：' . $r['summary'], $c, $b);
     $pdo->commit();
   } catch (Throwable $e) { $pdo->rollBack(); throw $e; }

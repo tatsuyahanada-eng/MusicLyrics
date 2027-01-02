@@ -7,6 +7,8 @@ require __DIR__ . '/oauth.php';
 require __DIR__ . '/body.php';
 require __DIR__ . '/tools_read.php';
 require __DIR__ . '/tools_write.php';
+require __DIR__ . '/actions.php';
+require __DIR__ . '/page.php';
 require __DIR__ . '/server.php';
 
 set_exception_handler(function ($e) {
@@ -23,5 +25,7 @@ switch (isset($_GET['r']) ? (string)$_GET['r'] : '') {
   case 'authorize':         oauth_authorize(); break;
   case 'token':             oauth_token(); break;
   case 'revoke':            oauth_revoke(); break;
+  case 'action':            page_action(); break;
+  case 'page.js':           page_script(); break;
   default:                  mcp_json(array('error' => 'not_found'), 404);
 }

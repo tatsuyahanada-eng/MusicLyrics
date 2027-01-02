@@ -63,6 +63,19 @@ function oauth_page($title, $html, $code = 200, $formTo = '') {
 }
 function mcp_h($s) { return htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8'); }
 
+/* IDとパスワードを確かめる。戻り値：array(利用者 または null, エラー文) */
+function oauth_check_login($id, $pw) {
+  $kU = 'login:u:' . mb_strtolower($id); $kI = 'login:ip:' . mcp_ip();
+  if (mcp_limited($kU, 5) || mcp_limited($kI, 30)) return array(null, 'ログインの失敗が続いたため、しばらく使えません。15分ほどおいて試してください。');
+  mcp_count($kU, 15); mcp_count($kI, 15); // 先に数える（同時に大量に試されても上限を超えないように）
+  $u = $id === '' ? null : mcp_user($id);
+  // IDが無い場合も同じだけ時間をかけ、IDの有無を悟られないようにする
+  $okPw = password_verify($pw, $u ? $u['hash'] : '$2y$10$SQMwQekXwz65ePvmZql0XOBhTBR5wnbVbFRsadotui52L82C9re2e');
+  if (!$u || !$okPw) return array(null, 'IDまたはパスワードが違います。（管理者パスワードではログインできません）');
+  mcp_reset($kU); mcp_reset($kI);
+  return array($u, '');
+}
+
 function oauth_authorize() {
   if (!MCP_ENABLED) oauth_page('停止中', '<h1>接続は停止中です</h1><p>担当者にお問い合わせください。</p>', 503);
   $post = $_SERVER['REQUEST_METHOD'] === 'POST';
@@ -92,27 +105,18 @@ function oauth_authorize() {
   $err = '';
   if ($post) {
     $id = trim($g('login_id')); $pw = $g('login_pw');
-    $kU = 'login:u:' . mb_strtolower($id); $kI = 'login:ip:' . mcp_ip();
-    if (mcp_limited($kU, 5) || mcp_limited($kI, 30)) $err = 'ログインの失敗が続いたため、しばらく使えません。15分ほどおいて試してください。';
-    else {
-      mcp_count($kU, 15); mcp_count($kI, 15); // 先に数える（同時に大量に試されても上限を超えないように）
-      $u = $id === '' ? null : mcp_user($id);
-      // IDが無い場合も同じだけ時間をかけ、IDの有無を悟られないようにする
-      $okPw = password_verify($pw, $u ? $u['hash'] : '$2y$10$SQMwQekXwz65ePvmZql0XOBhTBR5wnbVbFRsadotui52L82C9re2e');
-      if (!$u || !$okPw) $err = 'IDまたはパスワードが違います。（管理者パスワードではログインできません）';
-      else {
-        mcp_reset($kU); mcp_reset($kI);
-        $sel = isset($_POST['grant']) && is_array($_POST['grant']) ? $_POST['grant'] : array();
-        $sc = array('read');
-        if (in_array('write', $want, true) && in_array('write', $sel, true)) $sc[] = 'write';
-        if (in_array('admin', $want, true) && in_array('admin', $sel, true) && $u['is_admin']) $sc[] = 'admin';
-        $code = mcp_rand();
-        mcp_q('DELETE FROM mcp_codes WHERE expires_at < ?', array(mcp_now() - 3600000));
-        mcp_q('INSERT INTO mcp_codes (code_hash, client_id, username, scope, redirect_uri, challenge, pw_mark, expires_at) VALUES (?,?,?,?,?,?,?,?)',
-          array(mcp_hash($code), $c['client_id'], $u['username'], implode(' ', $sc), $redir, $g('code_challenge'), $u['pw_mark'], mcp_now() + 300000));
-        Ctx::$user = $u; Ctx::$client = $c['name']; mcp_log('login', 'ok', '', '接続を許可（' . implode(' ', $sc) . '）');
-        $back(array('code' => $code));
-      }
+    list($u, $err) = oauth_check_login($id, $pw);
+    if ($u) {
+      $sel = isset($_POST['grant']) && is_array($_POST['grant']) ? $_POST['grant'] : array();
+      $sc = array('read');
+      if (in_array('write', $want, true) && in_array('write', $sel, true)) $sc[] = 'write';
+      if (in_array('admin', $want, true) && in_array('admin', $sel, true) && $u['is_admin']) $sc[] = 'admin';
+      $code = mcp_rand();
+      mcp_q('DELETE FROM mcp_codes WHERE expires_at < ?', array(mcp_now() - 3600000));
+      mcp_q('INSERT INTO mcp_codes (code_hash, client_id, username, scope, redirect_uri, challenge, pw_mark, expires_at) VALUES (?,?,?,?,?,?,?,?)',
+        array(mcp_hash($code), $c['client_id'], $u['username'], implode(' ', $sc), $redir, $g('code_challenge'), $u['pw_mark'], mcp_now() + 300000));
+      Ctx::$user = $u; Ctx::$client = $c['name']; mcp_log('login', 'ok', '', '接続を許可（' . implode(' ', $sc) . '）');
+      $back(array('code' => $code));
     }
   }
   $hid = '';
@@ -203,6 +207,6 @@ function oauth_require() {
   if (!$t || (int)$t['expires_at'] < mcp_now()) $deny('invalid_token');
   $u = mcp_user($t['username']);
   if (!$u || !hash_equals($t['pw_mark'], $u['pw_mark'])) $deny('invalid_token');
-  Ctx::$user = $u; Ctx::$client = (string)$t['cname'];
+  Ctx::$user = $u; Ctx::$client = (string)$t['cname']; Ctx::$family = $t['family'];
   Ctx::$scopes = array_values(array_filter(explode(' ', $t['scope']), function ($s) use ($u) { return $s !== 'admin' || $u['is_admin']; }));
 }

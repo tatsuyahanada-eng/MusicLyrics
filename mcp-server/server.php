@@ -4,7 +4,7 @@ if (!defined('CBC_MCP')) exit;
 
 function mcp_tools() {
   static $t = null;
-  if ($t === null) { $t = array(); foreach (array_merge(tools_read(), tools_write()) as $d) $t[$d['name']] = $d; }
+  if ($t === null) { $t = array(); foreach (array_merge(tools_read(), tools_write(), tools_actions()) as $d) $t[$d['name']] = $d; }
   return $t;
 }
 function mcp_tool_visible($d) { return in_array($d['scope'], Ctx::$scopes, true) && (empty($d['admin']) || Ctx::$user['is_admin']); }

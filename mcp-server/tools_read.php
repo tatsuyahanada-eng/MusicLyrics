@@ -19,12 +19,33 @@ function n_tree($fresh = false) {
   $by = array(); $ch = array();
   $d = mcp_api('tree');
   foreach ($d['nodes'] as $r) { $by[$r['id']] = $r; $ch[(string)$r['parent_id']][] = $r['id']; }
-  return Ctx::$tree = array('by' => $by, 'ch' => $ch);
+  Ctx::$tree = array('by' => $by, 'ch' => $ch); n_apply_unlocks();
+  return Ctx::$tree;
+}
+/* 一時リンクで閲覧パスワードを入れた項目を、その接続に限り期限まで開く。中にある別のロックはそのまま。 */
+function n_apply_unlocks() {
+  if (Ctx::$family === '') return;
+  $un = array(); foreach (mcp_q('SELECT node_id, lock_mark, until_at FROM mcp_unlocks WHERE family = ? AND until_at > ?', array(Ctx::$family, mcp_now()))->fetchAll() as $u) $un[$u['node_id']] = $u;
+  if (!$un) return;
+  $all = array(); $kids = array();
+  foreach (mcp_pdo()->query('SELECT id, parent_id, sort_order, title, body, created_by, updated_by, updated_at, created_at, appended_by, appended_at, lock_hash FROM nodes ORDER BY parent_id, sort_order, created_at')->fetchAll() as $r) { $all[$r['id']] = $r; $kids[(string)$r['parent_id']][] = $r['id']; }
+  $open = function ($id) use (&$open, &$un, &$all, &$kids) { // ロック中と返ってきた項目を、開いた状態の行に置き換える
+    $u = $un[$id]; $r = isset($all[$id]) ? $all[$id] : null;
+    if (!$r || (string)$r['lock_hash'] === '' || !hash_equals($u['lock_mark'], mcp_hash($r['lock_hash']))) return; // パスワードが変わっていたら無効
+    unset($r['lock_hash']); $r['locked'] = 0; $r['unlocked_until'] = (int)$u['until_at']; Ctx::$tree['by'][$id] = $r;
+    $emit = function ($p) use (&$emit, &$open, &$un, &$all, &$kids) {
+      Ctx::$tree['ch'][$p] = isset($kids[$p]) ? $kids[$p] : array();
+      foreach (Ctx::$tree['ch'][$p] as $c) { $x = $all[$c]; $lk = (string)$x['lock_hash'] !== ''; unset($x['lock_hash']); $x['locked'] = $lk ? 1 : 0; if ($lk) $x['body'] = '';
+        Ctx::$tree['by'][$c] = $x; if (!$lk) $emit($c); elseif (isset($un[$c])) $open($c); }
+    };
+    $emit($id);
+  };
+  foreach (array_keys(Ctx::$tree['by']) as $id) { $id = (string)$id; if (!empty(Ctx::$tree['by'][$id]['locked']) && isset($un[$id])) $open($id); }
 }
 function n_get($id, $open = false) {
   $t = n_tree();
   if (!isset($t['by'][$id])) mcp_err('項目が見つかりません（無いか、見る権限がありません。ロック中の項目の配下の場合もあります）');
-  if ($open && !empty($t['by'][$id]['locked'])) mcp_err('この項目はロック中です。画面で閲覧パスワードを入力して操作してください');
+  if ($open && !empty($t['by'][$id]['locked'])) mcp_err('この項目はロック中です。unlock_item で開いてから操作してください');
   return $t['by'][$id];
 }
 function n_path($id) { $t = n_tree(); $p = array(); for ($i = 0; isset($t['by'][$id]) && $i < 60; $i++) { array_unshift($p, $t['by'][$id]['title']); $id = (string)$t['by'][$id]['parent_id']; } return $p; }
@@ -34,7 +55,7 @@ function n_ver($r) { return substr(sha1(mcp_enc(array((string)$r['title'], (stri
 function n_brief($r) {
   $p = n_path($r['id']); array_pop($p);
   return array('id' => $r['id'], 'title' => $r['title'], 'path' => $p, 'locked' => !empty($r['locked']), 'children' => count(n_kids($r['id'])),
-    'updated_at' => mcp_time($r['updated_at']), 'updated_by' => $r['updated_by'] ? $r['updated_by'] : $r['created_by']);
+    'updated_at' => mcp_time($r['updated_at']), 'updated_by' => $r['updated_by'] ? $r['updated_by'] : $r['created_by']) + (!empty($r['unlocked_until']) ? array('unlocked_until' => mcp_time($r['unlocked_until'])) : array());
 }
 function n_url() { return MCP_BASE_URL . '/manual.html'; }
 function t_list_categories($a) {
@@ -68,7 +89,7 @@ function t_search_manual($a) {
 }
 function n_full($r, $html = false, $off = 0) {
   $o = n_brief($r) + array('created_at' => mcp_time($r['created_at']), 'created_by' => $r['created_by'], 'appended_at' => mcp_time($r['appended_at']), 'appended_by' => $r['appended_by'], 'screen_url' => n_url());
-  if (!empty($r['locked'])) return $o + array('message' => 'ロック中です。本文・画像・添付ファイルは返せません');
+  if (!empty($r['locked'])) return $o + array('message' => 'ロック中です。本文・画像・添付ファイルは返せません。利用者が見たい場合は unlock_item を使ってください');
   $kids = array(); foreach (n_kids($r['id']) as $c) { $k = n_get($c); $kids[] = array('id' => $c, 'title' => $k['title'], 'locked' => !empty($k['locked'])); }
   $b = $html ? b_html($r['body']) : b_plain(b_html($r['body'])); $len = mb_strlen($b);
   $o['version'] = n_ver($r); $o[$html ? 'body_html' : 'body_text'] = mb_substr($b, $off, 60000);
@@ -189,8 +210,8 @@ function t_get_my_profile() {
   $u = Ctx::$user; return array('id' => $u['username'], 'name' => $u['name'], 'is_admin' => $u['is_admin'], 'categories' => $u['is_admin'] ? 'すべて' : cat_names($u['allowed']),
     'can_use_transport' => trip_ok(), 'can_use_inventory' => !empty(mcp_cfg()['invOn']), 'allowed_scopes' => Ctx::$scopes);
 }
-function t_list_users($a) { $o = array(); foreach (mcp_api('users_list')['users'] as $u) $o[] = array('id' => $u['username'], 'name' => $u['name'], 'is_admin' => $u['isAdmin'], 'categories' => $u['isAdmin'] ? 'すべて' : cat_names($u['allowed'])); return r_page($o, $a); }
-function t_list_backups($a) { $o = array(); foreach (mcp_api('backup_list')['items'] as $b) $o[] = array('name' => $b['name'], 'date' => $b['date'], 'size_bytes' => $b['size'], 'created_at' => mcp_time($b['created_at'])); return array('mode' => mcp_cfg()['backupMode'] === 'cron' ? 'サーバーのcron' : 'アプリを開いたとき') + r_page($o, $a); }
+function t_list_users($a) { $o = array(); foreach (mcp_api('users_list')['users'] as $u) $o[] = array('id' => $u['username'], 'name' => $u['name'], 'is_admin' => $u['isAdmin'], 'categories' => $u['isAdmin'] ? 'すべて' : cat_names($u['allowed']), 'version' => u_ver($u)); return r_page($o, $a); }
+function t_list_backups($a) { $o = array(); foreach (mcp_api('backup_list')['items'] as $b) $o[] = array('name' => $b['name'], 'date' => $b['date'], 'size_bytes' => $b['size'], 'created_at' => mcp_time($b['created_at'])); foreach (bk_own() as $b) $o[] = $b; return array('mode' => mcp_cfg()['backupMode'] === 'cron' ? 'サーバーのcron' : 'アプリを開いたとき') + r_page($o, $a); }
 
 function tools_read() {
   $id = p_s('項目ID', 40); $pg = p_page();
@@ -212,6 +233,6 @@ function tools_read() {
     $T('get_inventory_history', '在庫の履歴', '持ち出し・返却・使用などの履歴を、新しい順に返します。', array('id' => p_s('商品ID（省略すると全商品）', 40), 'from' => p_d('開始日'), 'to' => p_d('終了日')) + $pg),
     $T('get_my_profile', '自分の情報', 'ログイン中のIDの名前、権限、見られる大項目を返します。'),
     $T('list_users', '利用者の一覧', '利用者のID、名前、管理者かどうか、見られる大項目を返します。管理者だけが使えます。', $pg, array(), array('scope' => 'admin', 'ro' => 1, 'admin' => 1)),
-    $T('list_backups', 'バックアップの一覧', '自動バックアップの日付と大きさを返します（中身は返しません）。管理者だけが使えます。', $pg, array(), array('scope' => 'admin', 'ro' => 1, 'admin' => 1)),
+    $T('list_backups', 'バックアップの一覧', '自動バックアップと、AIからの置き換え・復元・初期化の前に取ったバックアップ（mcp-before-）の日付と大きさを返します（中身は返しません）。管理者だけが使えます。', $pg, array(), array('scope' => 'admin', 'ro' => 1, 'admin' => 1)),
   );
 }

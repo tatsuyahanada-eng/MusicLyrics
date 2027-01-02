@@ -5,6 +5,7 @@ if (!defined('CBC_MCP')) exit;
 $mcpCfg = dirname(__DIR__) . '/config.php';
 if (is_file($mcpCfg)) require_once $mcpCfg;
 require_once dirname(__DIR__) . '/db.php';
+require_once dirname(__DIR__) . '/backup.php';
 date_default_timezone_set('Asia/Tokyo');
 
 /* ---- 設定（変える場合は config.php に define を書く） ---- */
@@ -15,7 +16,7 @@ if (!defined('MCP_EXTRA_REDIRECTS')) define('MCP_EXTRA_REDIRECTS', ''); // 動�
 if (!defined('API_TOKEN')) define('API_TOKEN', '');
 
 define('MCP_RESOURCE', MCP_BASE_URL . '/mcp');
-define('MCP_VERSION', '0.2.0');
+define('MCP_VERSION', '1.0.0');
 
 function mcp_now() { return (int) round(microtime(true) * 1000); }
 function mcp_rand($bytes = 32) { return rtrim(strtr(base64_encode(random_bytes($bytes)), '+/', '-_'), '='); }
@@ -37,7 +38,7 @@ function mcp_pdo() {
   static $ready = false;
   $pdo = cbc_pdo();
   if (!$ready) {
-    try { $pdo->query('SELECT 1 FROM mcp_limits WHERE 1 = 0'); }
+    try { $pdo->query('SELECT 1 FROM mcp_unlocks WHERE 1 = 0'); }
     catch (Throwable $e) { mcp_create_tables($pdo); }
     $ready = true;
   }
@@ -53,6 +54,8 @@ function mcp_create_tables($pdo) {
     "mcp_tokens (token_hash VARCHAR(64) NOT NULL PRIMARY KEY, kind VARCHAR(10) NOT NULL, family VARCHAR(64) NOT NULL, client_id VARCHAR(64) NOT NULL, username VARCHAR(64) NOT NULL, scope VARCHAR(120) NOT NULL, pw_mark VARCHAR(64) NOT NULL, used_at BIGINT NOT NULL DEFAULT 0, created_at BIGINT NOT NULL DEFAULT 0, expires_at BIGINT NOT NULL DEFAULT 0)",
     "mcp_log (id VARCHAR(40) NOT NULL PRIMARY KEY, created_at BIGINT NOT NULL DEFAULT 0, username VARCHAR(64) NULL, client_name VARCHAR(120) NULL, tool VARCHAR(60) NOT NULL, target VARCHAR(80) NULL, status VARCHAR(20) NOT NULL, summary VARCHAR(255) NULL, before_json $text NULL, after_json $text NULL, reverted_at BIGINT NOT NULL DEFAULT 0)",
     "mcp_limits (k VARCHAR(80) NOT NULL PRIMARY KEY, n INT NOT NULL DEFAULT 0, until_at BIGINT NOT NULL DEFAULT 0)",
+    "mcp_actions (id VARCHAR(40) NOT NULL PRIMARY KEY, token_hash VARCHAR(64) NOT NULL, page_hash VARCHAR(64) NULL, username VARCHAR(64) NOT NULL, family VARCHAR(64) NOT NULL, client_name VARCHAR(120) NULL, kind VARCHAR(40) NOT NULL, params $text NULL, status VARCHAR(10) NOT NULL, attempts INT NOT NULL DEFAULT 0, result $text NULL, created_at BIGINT NOT NULL DEFAULT 0, expires_at BIGINT NOT NULL DEFAULT 0)",
+    "mcp_unlocks (k VARCHAR(64) NOT NULL PRIMARY KEY, family VARCHAR(64) NOT NULL, node_id VARCHAR(40) NOT NULL, lock_mark VARCHAR(64) NOT NULL, until_at BIGINT NOT NULL DEFAULT 0)",
   ) as $t) $pdo->exec('CREATE TABLE IF NOT EXISTS ' . $t . $eng);
 }
 function mcp_q($sql, $args = array()) { $st = mcp_pdo()->prepare($sql); $st->execute($args); return $st; }
@@ -88,21 +91,27 @@ class McpError extends Exception {}
 function mcp_err($m) { throw new McpError($m); }
 
 /* ---- 1回の呼び出しの間だけ有効な情報 ---- */
-class Ctx { public static $user; public static $scopes = array(); public static $client = ''; public static $sess = ''; public static $tree = null; public static $cfg = null; }
+class Ctx { public static $begun = false; public static $user; public static $scopes = array(); public static $client = ''; public static $sess = ''; public static $family = ''; public static $tree = null; public static $cfg = null; }
 
 /* 既存の api.php を、その利用者としてサーバー内から呼ぶ。計算・検査・権限は画面と同じになる。
    ログインの行は数分で切れるものを1回の呼び出しの間だけ作り、終わったら消す。 */
-function mcp_api($action, $body = array()) {
+function mcp_sess() {
   if (Ctx::$sess === '') {
     Ctx::$sess = bin2hex(random_bytes(24));
     mcp_q('INSERT INTO sessions (token, username, is_admin, created_at, expires_at) VALUES (?,?,?,?,?)',
       array(Ctx::$sess, Ctx::$user['username'], Ctx::$user['is_admin'] ? 1 : 0, mcp_now(), mcp_now() + 300000));
     register_shutdown_function(function () { try { mcp_q('DELETE FROM sessions WHERE token = ?', array(Ctx::$sess)); } catch (Throwable $e) {} });
   }
+  return Ctx::$sess;
+}
+function mcp_api($action, $body = array()) { return mcp_send($action, mcp_enc($body ? $body : new stdClass()), true); }
+/* 画像・ファイルの追加。検査と保存は画面と同じ upload に任せる */
+function mcp_upload($f) { return mcp_send('upload', array('file' => new CURLFile($f['tmp_name'], 'application/octet-stream', $f['name'])), false); }
+function mcp_send($action, $body, $json) {
   $ch = curl_init(MCP_INTERNAL_API . '?action=' . rawurlencode($action));
-  $h = array('Content-Type: application/json', 'X-User-Token: ' . Ctx::$sess);
+  $h = array('X-User-Token: ' . mcp_sess(), 'Expect:'); if ($json) $h[] = 'Content-Type: application/json';
   if (API_TOKEN !== '') $h[] = 'X-Api-Token: ' . API_TOKEN;
-  curl_setopt_array($ch, array(CURLOPT_POST => true, CURLOPT_POSTFIELDS => mcp_enc($body ? $body : new stdClass()),
+  curl_setopt_array($ch, array(CURLOPT_POST => true, CURLOPT_POSTFIELDS => $body,
     CURLOPT_HTTPHEADER => $h, CURLOPT_RETURNTRANSFER => true, CURLOPT_CONNECTTIMEOUT => 10, CURLOPT_TIMEOUT => 100));
   $r = curl_exec($ch); $e = curl_error($ch); curl_close($ch);
   $d = $r === false ? null : json_decode($r, true);
