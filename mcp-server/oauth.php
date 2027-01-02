@@ -72,7 +72,7 @@ function oauth_check_login($id, $pw) {
   // IDが無い場合も同じだけ時間をかけ、IDの有無を悟られないようにする
   $okPw = password_verify($pw, $u ? $u['hash'] : '$2y$10$SQMwQekXwz65ePvmZql0XOBhTBR5wnbVbFRsadotui52L82C9re2e');
   if (!$u || !$okPw) return array(null, 'IDまたはパスワードが違います。（管理者パスワードではログインできません）');
-  mcp_reset($kU); mcp_reset($kI);
+  mcp_reset($kU); mcp_uncount($kI); // 回線全体の回数は、自分のIDで成功しても0に戻さない
   return array($u, '');
 }
 

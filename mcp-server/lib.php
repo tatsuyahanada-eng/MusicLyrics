@@ -16,7 +16,7 @@ if (!defined('MCP_EXTRA_REDIRECTS')) define('MCP_EXTRA_REDIRECTS', ''); // 動�
 if (!defined('API_TOKEN')) define('API_TOKEN', '');
 
 define('MCP_RESOURCE', MCP_BASE_URL . '/mcp');
-define('MCP_VERSION', '1.0.0');
+define('MCP_VERSION', '1.0.1');
 
 function mcp_now() { return (int) round(microtime(true) * 1000); }
 function mcp_rand($bytes = 32) { return rtrim(strtr(base64_encode(random_bytes($bytes)), '+/', '-_'), '='); }
@@ -71,6 +71,7 @@ function mcp_count($key, $minutes) {
   mcp_q('DELETE FROM mcp_limits WHERE k = ? OR until_at < ?', array($k, mcp_now()));
   try { mcp_q('INSERT INTO mcp_limits (k, n, until_at) VALUES (?, 1, ?)', array($k, $until)); } catch (PDOException $e) {}
 }
+function mcp_uncount($key) { mcp_q('UPDATE mcp_limits SET n = n - 1 WHERE k = ? AND n > 0', array(mcp_hash($key))); }
 function mcp_reset($key) { mcp_q('DELETE FROM mcp_limits WHERE k = ?', array(mcp_hash($key))); }
 
 /* ---- 利用者。権限はトークンに固定せず、毎回この表から読む ---- */
@@ -100,7 +101,13 @@ function mcp_sess() {
     Ctx::$sess = bin2hex(random_bytes(24));
     mcp_q('INSERT INTO sessions (token, username, is_admin, created_at, expires_at) VALUES (?,?,?,?,?)',
       array(Ctx::$sess, Ctx::$user['username'], Ctx::$user['is_admin'] ? 1 : 0, mcp_now(), mcp_now() + 300000));
-    register_shutdown_function(function () { try { mcp_q('DELETE FROM sessions WHERE token = ?', array(Ctx::$sess)); } catch (Throwable $e) {} });
+    // この接続で開いている項目（unlock_item）は、画面側の処理でも開いているものとして扱う
+    $uk = array();
+    if (Ctx::$family !== '' && function_exists('cbc_init_security')) foreach (mcp_q('SELECT node_id, lock_mark, until_at FROM mcp_unlocks WHERE family = ? AND until_at > ?', array(Ctx::$family, mcp_now()))->fetchAll() as $u) {
+      $uk[] = $k = mcp_hash(Ctx::$sess . ':' . $u['node_id']);
+      mcp_q('INSERT INTO session_unlocks (k, lock_mark, until_at) VALUES (?,?,?)', array($k, $u['lock_mark'], min((int)$u['until_at'], mcp_now() + 300000)));
+    }
+    register_shutdown_function(function () use ($uk) { try { foreach ($uk as $k) mcp_q('DELETE FROM session_unlocks WHERE k = ?', array($k)); mcp_q('DELETE FROM sessions WHERE token = ?', array(Ctx::$sess)); } catch (Throwable $e) {} });
   }
   return Ctx::$sess;
 }

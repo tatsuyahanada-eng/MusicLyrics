@@ -8,7 +8,7 @@
 
 /* スキーマのバージョン。テーブル定義（列の追加など）を変えたら必ず上げる。
    これが変わると、各サーバーで初回アクセス時に一度だけ初期化/マイグレーションが走る。 */
-if (!defined('CBC_SCHEMA_VERSION')) define('CBC_SCHEMA_VERSION', '2026-11-29-triptime1');
+if (!defined('CBC_SCHEMA_VERSION')) define('CBC_SCHEMA_VERSION', '2027-01-02-limits1');
 
 // 接続だけを1回試みる（スキーマ初期化はしない）。
 function cbc_connect_once($driver, $opts) {
@@ -136,6 +136,7 @@ function cbc_init_schema($pdo, $driver) {
   cbc_init_inventory($pdo, $driver);
   cbc_init_settings($pdo, $driver);
   cbc_init_auth($pdo, $driver);
+  cbc_init_security($pdo, $driver);
   cbc_init_trips($pdo, $driver);
   cbc_init_vectors($pdo, $driver);
   cbc_init_qvectors($pdo, $driver);
@@ -270,6 +271,26 @@ function cbc_init_auth($pdo, $driver) {
       is_admin   INT          NOT NULL DEFAULT 0,
       created_at BIGINT       NOT NULL DEFAULT 0,
       expires_at BIGINT       NOT NULL DEFAULT 0
+    )$eng"
+  );
+}
+
+/* 安全対策用。auth_limits=パスワードの間違いの回数、session_unlocks=そのログインで閲覧ロックを開けた項目。
+   どちらも一時的な記録なので、バックアップには含めない。 */
+function cbc_init_security($pdo, $driver) {
+  $eng = $driver === 'mysql' ? ' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci' : '';
+  $pdo->exec(
+    "CREATE TABLE IF NOT EXISTS auth_limits (
+      k        VARCHAR(64) NOT NULL PRIMARY KEY,
+      n        INT         NOT NULL DEFAULT 0,
+      until_at BIGINT      NOT NULL DEFAULT 0
+    )$eng"
+  );
+  $pdo->exec(
+    "CREATE TABLE IF NOT EXISTS session_unlocks (
+      k         VARCHAR(64) NOT NULL PRIMARY KEY,
+      lock_mark VARCHAR(64) NOT NULL,
+      until_at  BIGINT      NOT NULL DEFAULT 0
     )$eng"
   );
 }

@@ -234,7 +234,7 @@
           } else {
             if (pw === node.lock) { unlockedIds.add(id); did = true; }
           }
-        } catch (_) { /* 失敗時は次回に委ねる */ }
+        } catch (e) { if (/違います/.test(e.message)) unlockPw.delete(id); /* 変更された古いパスワードは試し続けない。他の失敗は次回に委ねる */ }
       }
       if (!did) break;
     }
@@ -246,7 +246,7 @@
     if (unlockPw.has(node.id)) {
       const pw = unlockPw.get(node.id);
       if (serverMode()) {
-        try { const res = await apiCall('unlock', { method: 'POST', body: { id: node.id, password: pw } }); if (res && res.nodes) { mergeUnlockRows(node.id, res.nodes); return true; } } catch (_) {}
+        try { const res = await apiCall('unlock', { method: 'POST', body: { id: node.id, password: pw } }); if (res && res.nodes) { mergeUnlockRows(node.id, res.nodes); return true; } } catch (_) { unlockPw.delete(node.id); }
       } else if (pw === node.lock) { unlockedIds.add(node.id); return true; }
     }
     let err = '';
@@ -258,7 +258,7 @@
           const res = await apiCall('unlock', { method: 'POST', body: { id: node.id, password: pw } });
           if (res && res.nodes) { mergeUnlockRows(node.id, res.nodes); unlockPw.set(node.id, pw); return true; }
           err = 'パスワードが違います。';
-        } catch (_) { err = 'パスワードが違います。'; }
+        } catch (e) { if (e.needLogin) return false; err = /違います/.test(e.message) ? 'パスワードが違います。' : e.message; }
       } else {
         if (pw === node.lock) { unlockedIds.add(node.id); unlockPw.set(node.id, pw); return true; }
         err = 'パスワードが違います。';
@@ -1902,6 +1902,8 @@
     }
     const doMove = () => {
       (async () => {
+        const dest = parentId ? findNode(parentId) : null;
+        if (isLocked(dest) && !(await ensureUnlocked(dest))) return; // ロック中の項目の中へは、開けてから移す
         try { await opReparent(draggedId, parentId, beforeId); renderEdit(); flashSaved('移動しました'); }
         catch (err) { flashSaved('移動に失敗：' + err.message); }
       })();

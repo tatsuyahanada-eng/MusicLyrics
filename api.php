@@ -855,9 +855,81 @@ function require_token() {
   if (!hash_equals(API_TOKEN, $sent)) fail('編集にはトークンが必要です（合言葉が違います）', 401);
 }
 // 在庫の「修正」系（数量修正・履歴の編集/削除・商品編集/削除）は管理者パスワード必須
-function require_admin($d) {
+function require_admin($pdo, $d) {
   $pw = isset($d['admin']) ? (string)$d['admin'] : '';
-  if (ADMIN_PW === '' || $pw === '' || !hash_equals(ADMIN_PW, $pw)) fail('管理者パスワードが必要です', 403);
+  if (ADMIN_PW === '' || $pw === '') fail('管理者パスワードが必要です', 403);
+  $s = cbc_session($pdo);
+  $keys = array('admin:' . ($s ? $s['username'] : cbc_client_ip()) => 10);
+  cbc_try_begin($pdo, $keys);
+  if (!hash_equals(ADMIN_PW, $pw)) fail('管理者パスワードが必要です', 403);
+  cbc_try_ok($pdo, $keys);
+}
+
+/* ---- パスワードの間違いが続いたら、しばらく止める ----
+   「数えてから確かめる」順にして、同時に大量に試されても上限を超えないようにする。
+   $keys は「数える単位 => 15分間の上限」。正しかったときは cbc_try_ok で取り消す。 */
+function cbc_client_ip() {
+  $ip = isset($_SERVER['REMOTE_ADDR']) ? (string)$_SERVER['REMOTE_ADDR'] : '';
+  $b = @inet_pton($ip);
+  // IPv6 は1人で多数のアドレスを使えるため、同じ回線（/64）をまとめて数える
+  return ($b !== false && strlen($b) === 16) ? bin2hex(substr($b, 0, 8)) : $ip;
+}
+// 表がまだ無いとき（更新直後など）は、作ってからもう一度行う
+function cbc_sec_q($pdo, $sql, $args) {
+  for ($i = 0; ; $i++) {
+    try { $q = $pdo->prepare($sql); $q->execute($args); return $q; }
+    catch (PDOException $e) {
+      if ($i > 0) throw $e;
+      cbc_init_security($pdo, $pdo->getAttribute(PDO::ATTR_DRIVER_NAME));
+    }
+  }
+}
+function cbc_try_begin($pdo, $keys) {
+  $now = now_ms(); $over = false;
+  foreach ($keys as $key => $max) {
+    $k = hash('sha256', $key);
+    $up = 'UPDATE auth_limits SET n = n + 1 WHERE k = ? AND until_at > ?';
+    if (!cbc_sec_q($pdo, $up, array($k, $now))->rowCount()) {
+      cbc_sec_q($pdo, 'DELETE FROM auth_limits WHERE until_at <= ?', array($now));
+      try { $pdo->prepare('INSERT INTO auth_limits (k, n, until_at) VALUES (?, 1, ?)')->execute(array($k, $now + 900000)); }
+      catch (PDOException $e) { cbc_sec_q($pdo, $up, array($k, $now)); } // 同時に作られていた
+    }
+    if ((int)cbc_sec_q($pdo, 'SELECT n FROM auth_limits WHERE k = ?', array($k))->fetchColumn() > $max) $over = true;
+  }
+  if ($over) fail('パスワードの間違いが続いたため、しばらく使えません。15分ほどおいて試してください。', 429);
+}
+// 正しかったとき。最初の単位（本人の分）は0に戻し、残り（回線全体など）は今回の1回だけ取り消す。
+function cbc_try_ok($pdo, $keys) {
+  $first = true;
+  foreach ($keys as $key => $max) {
+    cbc_sec_q($pdo, $first ? 'DELETE FROM auth_limits WHERE k = ?' : 'UPDATE auth_limits SET n = n - 1 WHERE k = ? AND n > 0', array(hash('sha256', $key)));
+    $first = false;
+  }
+}
+
+/* ---- 閲覧ロック：そのログインで開けた項目だけ、変更できるようにする ----
+   ロックのパスワードが変わると lock_mark が合わなくなり、開け直しが必要になる。 */
+function cbc_unlock_key($token, $id) { return hash('sha256', $token . ':' . $id); }
+function cbc_unlock_remember($pdo, $s, $id, $lockHash) {
+  if ((string)$lockHash === '') return;
+  $now = now_ms(); $k = cbc_unlock_key($s['token'], $id);
+  cbc_sec_q($pdo, 'DELETE FROM session_unlocks WHERE k = ? OR until_at <= ?', array($k, $now));
+  try {
+    cbc_sec_q($pdo, 'INSERT INTO session_unlocks (k, lock_mark, until_at) VALUES (?, ?, ?)', array($k, hash('sha256', $lockHash), $now + 30 * 24 * 60 * 60 * 1000));
+  } catch (PDOException $e) { /* 同時に同じ項目を開けた場合。もう一方で記録済み */ }
+}
+// 項目から大項目までたどり、閉じたままのロックがあれば止める。$self=false なら、その項目自身のロックは問わない。
+function require_unlocked($pdo, $s, $id, $self = true) {
+  $q = $pdo->prepare('SELECT parent_id, lock_hash FROM nodes WHERE id = ?');
+  for ($g = 0; $id !== null && $id !== '' && $g < 60; $g++) {
+    $q->execute(array($id)); $r = $q->fetch(); $q->closeCursor();
+    if (!$r) return;
+    if (($self || $g > 0) && (string)$r['lock_hash'] !== '') {
+      $m = cbc_sec_q($pdo, 'SELECT lock_mark FROM session_unlocks WHERE k = ? AND until_at > ?', array(cbc_unlock_key($s['token'], $id), now_ms()))->fetchColumn();
+      if ($m === false || !hash_equals((string)$m, hash('sha256', $r['lock_hash']))) fail('ロック中の項目です。閲覧パスワードを入力して開いてから操作してください', 403);
+    }
+    $id = $r['parent_id'];
+  }
 }
 
 /* ---------- アプリ内ログイン（ページ閲覧権限） ---------- */
@@ -1120,7 +1192,8 @@ switch ($action) {
       $chk = $pdo->prepare('SELECT 1 FROM nodes WHERE id = ?');
       $chk->execute(array($parent));
       if (!$chk->fetchColumn()) fail('親項目が存在しません');
-      require_node_write($pdo, $parent); // 追加先の大項目に書き込み権限が必要
+      $s = require_node_write($pdo, $parent); // 追加先の大項目に書き込み権限が必要
+      require_unlocked($pdo, $s, $parent);
     } else {
       // 新しい大項目（カテゴリ）そのものの作成は管理者のみ。
       // どの「許可」にも属さない項目を一般ユーザーが作れてしまうのを防ぐ。
@@ -1137,6 +1210,7 @@ switch ($action) {
     $finalLock = $lset ? $lhash : null;
     $ins = $pdo->prepare('INSERT INTO nodes (id, parent_id, sort_order, title, body, created_by, updated_by, lock_hash, updated_at, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)');
     $ins->execute(array($id, $parent, $sort, $title, isset($d['body']) ? $d['body'] : '', $who, $who, $finalLock, $ts, $ts));
+    cbc_unlock_remember($pdo, $s, $id, $finalLock); // パスワードを決めた本人は、開けた状態とみなす
     ok(array('node' => array('id' => $id, 'parent_id' => $parent, 'sort_order' => $sort, 'title' => $title, 'body' => isset($d['body']) ? $d['body'] : '')));
   }
 
@@ -1144,7 +1218,8 @@ switch ($action) {
     require_token();
     $d = body_json();
     if (empty($d['id'])) fail('id は必須です');
-    require_node_write($pdo, $d['id']); // 許可された大項目の配下のみ編集可
+    $s = require_node_write($pdo, $d['id']); // 許可された大項目の配下のみ編集可
+    require_unlocked($pdo, $s, $d['id']);
     $title = trim(isset($d['title']) ? $d['title'] : '');
     if ($title === '') fail('title は必須です');
     $who = cbc_node_author($pdo, $d);
@@ -1171,6 +1246,7 @@ switch ($action) {
     if ($lset) {
       $up = $pdo->prepare('UPDATE nodes SET title = ?, body = ?, updated_by = COALESCE(?, updated_by), lock_hash = ?, updated_at = ? WHERE id = ?');
       $up->execute(array($title, $newBody, $who, $lhash, $ua, $d['id']));
+      cbc_unlock_remember($pdo, $s, $d['id'], $lhash);
     } else {
       $up = $pdo->prepare('UPDATE nodes SET title = ?, body = ?, updated_by = COALESCE(?, updated_by), updated_at = ? WHERE id = ?');
       $up->execute(array($title, $newBody, $who, $ua, $d['id']));
@@ -1189,7 +1265,8 @@ switch ($action) {
     require_token();
     $d = body_json();
     if (empty($d['id'])) fail('id は必須です');
-    require_node_write($pdo, $d['id']); // 許可された大項目の配下のみ追記可
+    $s = require_node_write($pdo, $d['id']); // 許可された大項目の配下のみ追記可
+    require_unlocked($pdo, $s, $d['id']);
     $addBody = isset($d['body']) ? trim((string)$d['body']) : '';
     if ($addBody === '') fail('追記する内容を入力してください');
     $who = cbc_node_author($pdo, $d);
@@ -1223,8 +1300,11 @@ switch ($action) {
     $row = $q->fetch();
     if (!$row) fail('項目が存在しません', 404);
     $hash = $row['lock_hash'];
+    $keys = array('unlock:' . $s['username'] . ':' . $d['id'] => 10, 'unlock:' . $s['username'] => 30);
+    if (!empty($hash) && $pw !== '') cbc_try_begin($pdo, $keys);
     $okpw = empty($hash) || ($pw !== '' && (password_verify($pw, $hash) || hash_equals(ADMIN_PW, $pw)));
     if (!$okpw) fail('パスワードが違います', 403);
+    if (!empty($hash)) { cbc_try_ok($pdo, $keys); cbc_unlock_remember($pdo, $s, $d['id'], $hash); }
     // 対象のサブツリーを返す（対象自身は解錠、ネストされたロックは維持）
     $all = $pdo->query('SELECT id, parent_id, sort_order, title, body, created_by, updated_by, updated_at, created_at, appended_by, appended_at, lock_hash FROM nodes ORDER BY parent_id, sort_order, created_at')->fetchAll();
     $childrenOf = array(); $byId = array();
@@ -1253,9 +1333,10 @@ switch ($action) {
     // 項目の削除は管理者のみ（作成・更新・並び替えは従来どおり誰でも可）。
     // 画面側でもボタンを管理者以外に出さないようにしているが、直接APIを
     // 呼ばれた場合に備えてサーバー側でも必ず確認する。
-    require_admin_session($pdo);
+    $s = require_admin_session($pdo);
     $d = body_json();
     if (empty($d['id'])) fail('id は必須です');
+    require_unlocked($pdo, $s, $d['id'], false); // 一覧に見えている項目は、これまでどおり削除できる
     // 子孫をまとめて削除
     $all = $pdo->query('SELECT id, parent_id FROM nodes')->fetchAll();
     $childrenOf = array();
@@ -1283,7 +1364,8 @@ switch ($action) {
     require_token();
     $d = body_json();
     if (empty($d['id'])) fail('id は必須です');
-    require_node_write($pdo, $d['id']); // 許可された大項目の配下のみ並び替え可
+    $s = require_node_write($pdo, $d['id']); // 許可された大項目の配下のみ並び替え可
+    require_unlocked($pdo, $s, $d['id'], false);
     $dir = isset($d['dir']) && (int)$d['dir'] < 0 ? -1 : 1;
     $cur = $pdo->prepare('SELECT id, parent_id, sort_order FROM nodes WHERE id = ?');
     $cur->execute(array($d['id']));
@@ -1331,6 +1413,9 @@ switch ($action) {
     } else if (!cbc_node_write_allowed($pdo, $s, $parent)) {
       fail('移動先を編集する権限がありません', 403);
     }
+
+    require_unlocked($pdo, $s, $id, false);
+    if ($parent !== null) require_unlocked($pdo, $s, $parent);
 
     $q = $pdo->prepare('SELECT id FROM nodes WHERE id = ?');
     $q->execute(array($id));
@@ -1509,7 +1594,7 @@ switch ($action) {
     require_token();
     require_login($pdo);
     $d = body_json();
-    require_admin($d);
+    require_admin($pdo, $d);
     if (empty($d['id'])) fail('id は必須です');
     $name = trim(isset($d['name']) ? $d['name'] : '');
     if ($name === '') fail('商品名は必須です');
@@ -1524,7 +1609,7 @@ switch ($action) {
     require_token();
     require_login($pdo);
     $d = body_json();
-    require_admin($d);
+    require_admin($pdo, $d);
     if (empty($d['id'])) fail('id は必須です');
     $pdo->beginTransaction();
     $pdo->prepare('DELETE FROM inv_logs WHERE item_id = ?')->execute(array($d['id']));
@@ -1542,7 +1627,7 @@ switch ($action) {
     $action = isset($d['action']) ? $d['action'] : '';
     $allowed = array('out' => 1, 'return' => 1, 'use' => 1, 'adjust' => 1);
     if (!isset($allowed[$action])) fail('不明な操作です');
-    if ($action === 'adjust') require_admin($d); // 数量の直接修正は管理者のみ
+    if ($action === 'adjust') require_admin($pdo, $d); // 数量の直接修正は管理者のみ
     $qty = isset($d['qty']) ? (int)$d['qty'] : 0;
     if ($qty <= 0 && $action !== 'adjust') fail('個数は1以上を入力してください');
     $person = author_of($d);
@@ -1582,7 +1667,7 @@ switch ($action) {
     require_token();
     require_login($pdo);
     $d = body_json();
-    require_admin($d);
+    require_admin($pdo, $d);
     if (empty($d['id'])) fail('id は必須です');
     $q = $pdo->prepare('SELECT item_id FROM inv_logs WHERE id = ?');
     $q->execute(array($d['id']));
@@ -1609,7 +1694,7 @@ switch ($action) {
     require_token();
     require_login($pdo);
     $d = body_json();
-    require_admin($d);
+    require_admin($pdo, $d);
     if (empty($d['id'])) fail('id は必須です');
     $q = $pdo->prepare('SELECT item_id FROM inv_logs WHERE id = ?');
     $q->execute(array($d['id']));
@@ -2014,6 +2099,10 @@ switch ($action) {
     $id = isset($d['id']) ? trim((string)$d['id']) : '';
     $pw = isset($d['pw']) ? (string)$d['pw'] : '';
     if ($id === '' || $pw === '') fail('IDとパスワードを入力してください');
+    // 同じ場所からの同じID＝10回、そのID全体＝100回（他人に締め出されにくいよう多め）、同じ回線＝50回まで
+    $ip = cbc_client_ip(); $lid = mb_strtolower($id);
+    $keys = array('login:' . $lid . ':' . $ip => 10, 'login-id:' . $lid => 100, 'login-ip:' . $ip => 50);
+    cbc_try_begin($pdo, $keys);
     $isAdmin = false; $allowed = array();
     if (ADMIN_PW !== '' && hash_equals(ADMIN_PW, $pw)) {
       $isAdmin = true; // 管理者パスワードでログイン
@@ -2031,6 +2120,7 @@ switch ($action) {
       $isAdmin = ((int)$u['is_admin'] === 1);
       $allowed = cbc_user_allowed($pdo, $id);
     }
+    cbc_try_ok($pdo, $keys);
     // 期限切れセッションの掃除（ベストエフォート）
     try { $pdo->prepare('DELETE FROM sessions WHERE expires_at < ?')->execute(array(now_ms())); } catch (Throwable $e) {}
     $token = bin2hex(random_bytes(24));
@@ -2064,7 +2154,7 @@ switch ($action) {
   case 'admin_check': {
     // 管理者パスワードの確認（初期化・在庫の修正の前に、画面から呼ばれる）
     require_login($pdo);
-    require_admin(body_json());
+    require_admin($pdo, body_json());
     ok();
   }
 
@@ -2130,7 +2220,10 @@ switch ($action) {
     $u = $q->fetch();
     // 管理者パスワード(ADMIN_PW)でのログインはユーザー登録が無いので、本人変更の対象外。
     if (!$u) fail('このログインは管理者パスワードによるログインのため、ここでは変更できません（config.php の ADMIN_PW を変更してください）', 400);
+    $keys = array('chpw:' . $s['username'] => 10);
+    cbc_try_begin($pdo, $keys);
     if (empty($u['pass_hash']) || !password_verify($cur, $u['pass_hash'])) fail('現在のパスワードが違います', 403);
+    cbc_try_ok($pdo, $keys);
     $pdo->prepare('UPDATE users SET pass_hash = ?, updated_at = ? WHERE username = ?')
       ->execute(array(password_hash($new, PASSWORD_DEFAULT), now_ms(), $s['username']));
     ok();
